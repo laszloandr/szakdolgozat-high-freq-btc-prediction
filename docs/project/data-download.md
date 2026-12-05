@@ -66,3 +66,18 @@ size. Check free disk space before starting and stop if the estimate does not fi
 - [ ] No `.lake_cache` growth after a run
 - [ ] Manifest row count equals number of day directories
 - [ ] Unit tests use synthetic frames; no network in tests
+
+## Legacy sample files (reference only)
+
+`validation_and_strategy.ipynb` downloads two files from Google Drive share links. They are recorded
+here because that notebook is replaced in phase 9. Do not fetch them automatically. They are not
+inputs to the new pipeline: the raw file follows the old 5-day naming with overlapping boundaries
+(D7), and the normalised file carries the look-ahead of D1.
+
+| File | Content | Link |
+|---|---|---|
+| `book_btc_usdt_20250305_20250310.parquet` | raw book, 20 levels, 2025-03-05 → 2025-03-10 | https://drive.google.com/file/d/1PDzhgYNHmekLSUsYIw4YWebEW2gaVeV0/view?usp=sharing |
+| `norm_book_btc_usdt_20250305_20250310.parquet` | old normalised output of `II_preprocessing_normalize_data.py` | https://drive.google.com/file/d/1mC0EEoo5neMkAly5cnzaxo0S-S6lfsUz/view?usp=sharing |
+
+The raw file is the input for the optional permutation test of the old trading result (decision 4 in
+`implementation-plan.md`).
