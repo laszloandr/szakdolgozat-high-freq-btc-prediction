@@ -26,3 +26,17 @@ Thumbs.db
 
 # Claude Code: personal settings
 .claude/settings.local.json
+
+# Data, run outputs and artifacts never go into git (.claude/rules/git-workflow.md)
+data/
+runs/
+models/
+results/
+*.parquet
+*.pt
+.venv/
+
+# Old checkpoints and reports, kept locally for reference only (produced under the defects in docs/project/known-defects.md)
+legacy/models/
+legacy/results/
+legacy/stray-output/
