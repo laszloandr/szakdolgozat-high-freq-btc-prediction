@@ -1,0 +1,69 @@
+# {Project name}
+
+{Two or three sentences: what question this project answers, for whom, and what a result is.}
+
+This project follows the lightweight data science framework in `.claude/` (see `.claude/README.md`).
+
+## Use case
+
+- **Kinds of computation:** {exploration / statistics / rules / optimisation / simulation / machine learning}
+- **How results are judged:** {objective and the reference they are compared against}
+- **Machine limits:** {memory, disk, accelerator, acceptable run time}
+
+## Stages
+
+| Stage | Status | Notes |
+|---|---|---|
+| Ingestion | {in use / later / not needed} | |
+| Quality validation | | |
+| Transformation | | |
+| Algorithm execution | | |
+| Evaluation | | |
+| Analysis and visualisation | | |
+
+## Toolchain
+
+| Concern | Choice | Reason |
+|---|---|---|
+| Language and runtime | | |
+| Environment and dependencies | | |
+| Data handling | | |
+| Storage of inputs and artifacts | | |
+| Testing | | |
+| Formatting and linting | | |
+| Run tracking | {plain run directories unless stated otherwise} | |
+
+## Commands
+
+| Task | Command |
+|---|---|
+| Set up the environment | |
+| Fast check (lint + fast tests) | |
+| All tests | |
+| Run the whole pipeline | |
+| Run one step / a section | |
+| List, show, compare runs | |
+
+## Locations
+
+| What | Where |
+|---|---|
+| Code | |
+| Configuration | |
+| Input data (immutable) | |
+| Stored intermediate results | |
+| Runs | |
+| Notebooks | |
+
+## Project rules
+
+{Rules that are specific to this domain or dataset and that every change must respect. Keep each to
+one line and link to the document that explains it.}
+
+## Documentation
+
+{Pointers to project documentation: data descriptions, evaluation criteria, known issues, decisions.}
+
+## Decisions that belong to the developer
+
+{Open or standing decisions Claude must not make alone: parameter values, thresholds, metrics, etc.}
