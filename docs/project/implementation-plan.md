@@ -4,7 +4,9 @@ Status:
 - Approved on 2026-12-05.
 - Decisions 1–3 taken, plus the Python version from decision 7 (§6).
 - Phase 0 done (PR #1).
-- Phase 1 on branch `refactor/phase-1`.
+- Phase 1 on branch `refactor/phase-1` (not merged yet).
+- Phase 2 on branch `refactor/phase-2-bybit`: the source changed from lakeapi (Binance) to Bybit's
+  archive; ingest built and tested; the full-period run is the user's.
 
 **Inputs.**
 - `discovery-report.md`: verified findings H1–H13 and N1–N20, at commit `490027e`.
@@ -56,7 +58,7 @@ Each finding falls into one of three groups:
 
 | Finding | Removed by | Guard |
 |---|---|---|
-| H7: overlapping files, epoch-zero `origin_time` | Daily ingest with deduplication; `received_time` as the only clock | Overlapping synthetic chunks give no duplicate rows; manifest counters |
+| H7: overlapping files, epoch-zero `origin_time` | Superseded: the Binance/lakeapi source is gone. The Bybit ingest has one file per day, `ts` as the only clock and sequence checks | Reconstruction tests; per-day manifest |
 | H9: CUDA at import, cuDF/CuPy, AMP | `hft.device`, polars, plain float32 | Import of all modules prints nothing on CPU; grep test for `cuda`, `cudf`, `cupy`, `autocast`, `GradScaler`, `float16` |
 | H10: duplicate trainer, `obsolete/`, nested directory, paths | Duplicate and nested directory removed in phase 0; `obsolete/` kept as `legacy/` (decision 2); paths from config | No repo name, `data_normalized` or `data_raw` literal in `src/` |
 | H12: artifacts in git, every tick plotted | Untracked in phase 0; downsampling in phase 9 | No tracked file over 1 MB; point limit per trace |
@@ -166,9 +168,13 @@ src/hft/
   runner/          stage registry (ordered list), cache keys, atomic output, run dir, manifest, logging
   runs.py          list / show / diff over run directories
   data/
-    schema.py      raw book schema, column-order helpers
-    store.py       path layout under $HFT_DATA_ROOT, day iteration, as-of lookup
-    ingest.py      daily lakeapi download, dedup, quality gate, manifest
+    bybit.py       archive URL and file names
+    book.py        exact-key order book
+    reconstruct.py replay of a day's messages -> top-N rows, validity, checks
+    convert.py     raw file -> day Parquet (streaming); verify.py, schema.py
+    store.py       store layout, per-day manifest
+    cleanup.py     safe raw-file deletion
+    ingest.py      download, per-day loop, report (hft ingest)
     gaps.py        per-day gap mask
   features/
     normalize.py   per-day sufficient statistics; causal z-score; feature cache writer
@@ -310,45 +316,51 @@ wheels only.
 - An invalid config (an unknown key, a wrong type) fails before any stage starts.
 - Same seed gives an identical manifest except for timing; a dirty tree sets `provisional`.
 
-### Phase 2: Raw data layer (ingest, schema, store, gaps)
-**Goal.** An immutable, verified daily raw store and a gap mask. This closes D7 and the gap part of
-D3, and covers N10 and N17.
-**Depends on.** Phase 1. The user's lakeapi access for the real download.
-**Moves.** `git mv I_lakeapi.ipynb` content into `hft/data/ingest.py`. `data_quality_check.ipynb`'s
-checks go into the quality gate and `hft ingest --report`; the notebook is deleted.
+### Phase 2: Raw data layer (ingest, store, gaps)
+**Goal.** An immutable, verified daily order book store and a gap mask. This closes the gap part of
+D3 and covers N10 and N17. D7 is superseded by the source change.
+**Depends on.** Phase 1.
 
-| Item | Action |
+**Source change (2026-12-05).** lakeapi (paid, Binance spot) is gone. The only source is Bybit's free
+historical archive, spot BTCUSDT, one zip of JSON-lines snapshot/delta messages per UTC day for the
+200-level book. Nothing produced from the Binance data is comparable with what follows.
+`I_lakeapi.ipynb` and `data_quality_check.ipynb` are deleted (their content is at `490027e`); nothing
+of them carried over.
+
+| Item | As built |
 |---|---|
-| `hft/data/ingest.py` | Per `data-download.md`: one request per UTC day, resumable, atomic, deduplicated, sorted, lossless (20 levels, Float64), zstd, retries with backoff, small thread pool, cache directory controlled, quality gate, manifest row per day |
-| `hft/data/schema.py` | Required columns; `received_time` as UTC ns |
-| `hft/data/store.py` | Day iteration, `scan_book(start, end, depth)` (lazy), as-of lookup of bid/ask at a time |
-| `hft/data/gaps.py` | Per-day boolean gap mask from `data.gap_threshold` |
-| CLI | `hft ingest [--dry-run] [--verify] [--report]` |
+| `hft/data/bybit.py` | URL and file names of a day |
+| `hft/data/book.py` | Full book per side on exact fixed-point keys; snapshot, absolute-size deltas, top N |
+| `hft/data/reconstruct.py` | Replay in file order: one row per message inside the day, validity flag, sequence violations, integrity checks, snapshot kinds |
+| `hft/data/convert.py`, `verify.py`, `schema.py` | Streaming conversion to Parquet in row groups; re-open and verify; the 45-column schema |
+| `hft/data/store.py` | Store layout and per-day JSON manifest |
+| `hft/data/cleanup.py` | Raw-file deletion only when provably safe; dry run; report of unlisted files |
+| `hft/data/ingest.py` | Download (atomic, MD5-checked, retries, bounded prefetch), the per-day loop, single components, report; every execution is a tracked run |
+| `hft/runner/record.py` | Run-record helpers moved out of `runner/run.py`, shared by `hft run` and `hft ingest` |
+| CLI | `hft ingest run [--cleanup-dry-run]`, `download/convert/verify --date`, `cleanup [--date] [--dry-run]`, `report` |
+| `hft/data/gaps.py` | **Still to do** (the ingest already counts gaps per day; the reusable mask comes with its first consumer in phase 3) |
 
-**Steps before writing code.**
-1. Read the installed lakeapi signature and cache control (`data-download.md` §"Before writing code").
-2. Develop against `use_sample_data`.
-3. On the first real day, print the actual schema and timezone and update `data-contract.md`. This
-   resolves the open items in `discovery-report.md` §5.
+Documentation: `data-download.md`, `data-contract.md`, `bybit-format-notes.md` (observations on
+seven sample days).
+
+**Decisions taken 2026-12-05.** One row per applied message (no resampling at ingest); `ts` is the
+clock; gap threshold 2 s; data root `~/hft-data`; raw directory `~/data/lob-raw`; stop below
+100 GB free disk; period 2025-05-01 → 2026-12-04; 10 levels per side.
 
 **Risks.**
-- The lakeapi API may differ from the old notebook.
-- Payload limits.
-- Disk use. Rough estimate from the observed ~6.3 rows/s and 80 Float64 columns: ~360 MB/day
-  uncompressed. The compressed size is unknown until `--dry-run` measures the first day.
-- Whether lakeapi's `end` is inclusive is unknown. The fix is the "drop rows outside the day" rule
-  plus deduplication.
+- Deleting raw files makes the 10-level, one-row-per-message choice final; re-converting needs a new
+  download (39 GB).
+- The cadence changes within the period (200 ms → 100 ms), so tick counts are not durations.
+- Bybit's archive can change or disappear; each day's sha256 and etag are recorded.
 
-**Acceptance.** These are the acceptance tests for D7 plus the `data-download.md` checklist:
-- Two overlapping synthetic chunks produce day files with no duplicates.
-- Re-running is a no-op that exits 0.
-- A kill mid-day leaves nothing that passes `--verify`.
-- No `.lake_cache` growth.
-- A synthetic day with a 30 s hole gives exactly one gap at the right position.
-- A crossed book or a missing column fails the day and records it in the manifest.
-- No network in tests.
-- **User action:** run the bulk download, including warm-up days, for the agreed date range
-  (decision 7).
+**Acceptance.**
+- Hand-written message tests: snapshot then deltas; update, insert, delete; delete of a missing
+  level; mid-stream snapshot and service restart; update gap; crossed book; thin side; day already
+  present locally; cleanup refuses unverified days and paths outside the raw directory. Done.
+- Re-running is a no-op for verified days. Done.
+- A kill mid-day leaves nothing that passes verification. Done (`.part`, `.parquet.tmp`).
+- Three consecutive real days end to end with cleanup in dry-run mode. Done 2026-12-05.
+- **User action:** run the full period (`data-download.md`).
 
 ### Phase 3: Causal features
 **Goal.** Look-ahead-free normalised features in a per-day float32 cache. This closes D1, D15 and
@@ -389,7 +401,7 @@ only, no windows) forward into this phase rather than reorder the phases.
 
 | Item | Action |
 |---|---|
-| `hft/labels/forward.py` | The future mid is that of the first snapshot with `received_time ≥ ts + horizon`, within the same day. Invalid (−1) if past the end of the day or across a gap. Classes by threshold. |
+| `hft/labels/forward.py` | The future mid is that of the first row with `ts ≥ ts[j] + horizon`, within the same day. Invalid (−1) if past the end of the day or across a gap. Classes by threshold. |
 | `hft/labels/evidence.py` | On train days: distribution of \|r\| at the horizon, class balance for candidate thresholds, median spread in return units. Written as JSON plus a small table in the stage's artifacts. |
 | Stage | `labels`, with a cache separate from features |
 | `datasets/splits.py` (minimal) | Date ranges from config; `days(split, allow_test=False)` |
@@ -501,7 +513,7 @@ can be built and tested on synthetic predictions as soon as `Predictions` exists
 
 | Item | Action |
 |---|---|
-| Fills | A signal at `ts` fills at the first snapshot with `received_time ≥ ts + latency`. Buys at `ask_0`, sells at `bid_0`. Fee per side. Sizing from config. |
+| Fills | A signal at `ts` fills at the first row with `ts ≥ signal ts + latency`. Buys at `ask_0`, sells at `bid_0`. Fee per side. Sizing from config. |
 | Strategy | Streak rule ported as one strategy with its parameter in config; no end-of-day close; an open position at the end of the period is closed at the executable price |
 | Metrics | Gross and net P&L (compounded, and labelled as such), number of trades, turnover, average holding time, win/loss/zero-move counts, max drawdown, Sharpe on daily net returns annualised on calendar days, buy-and-hold over the same period |
 | Validation | Config rejects zero fee or zero latency unless `frictionless_diagnostic: true`, which marks the run `provisional` |
@@ -586,12 +598,12 @@ Recommendations are marked. Values are never chosen in code (`.claude/rules/conf
 | 4 | Forensic check of the old trading result | A permutation test on the existing March predictions file, outside the refactor, to quantify N1 for the thesis text. Cheap if the file is available locally; needs the user's data. **Optional; the user decides whether the thesis needs it.** |
 | 5 | MLflow | **Defer (recommended);** `hft runs diff` covers comparison. Or adopt it in P7 as an addition to the run record. |
 | 6 | Windows inside one UTC day | **Yes (recommended):** about 0.04 % sample loss, much simpler. Or cross midnight as `data-contract.md` allows, at the cost of cross-day stitching logic. |
-| 7 | Data and label values | **Python 3.14: decided 2026-12-05.** Still open: data root; date range and split dates; warm-up `k` (old value 5 days); gap threshold; horizon duration (the old 100 ticks is ~15 s on average but is not a duration); window ticks (old 100); depth (old 10); stride (old 5); embargo. The threshold is set after the P4 evidence. |
+| 7 | Data and label values | **Decided 2026-12-05:** Python 3.14; data root `~/hft-data`; data range 2025-05-01 → 2026-12-04 (Bybit spot); clock `ts`; ingest gap threshold 2 s; 10 levels stored. Still open: split dates; warm-up `k` (old value 5 days); gap threshold for windows; horizon duration; window ticks; depth used by the model; stride; embargo. The old values (100 ticks ≈ 15 s, window 100, stride 5) came from Binance data at ~6.3 rows/s; Bybit delivers 5 or 10 rows/s depending on the period, so they need recalibrating. The threshold is set after the P4 evidence. |
 | 8 | DeepLOB input layout (N13) | **Per level `[ask_p, ask_s, bid_p, bid_s]`, as the original DeepLOB paper and its 1×2 stride-2 convolutions assume (recommended).** Or keep the current all-bids-then-all-asks block, which pairs adjacent same-side levels in the second convolution. |
 | 9 | LSTM dropout | None (the current effective behaviour), or real dropout on the LSTM output with a value from config. |
 | 10 | Batch size | **Batch 1,024, mean loss, no accumulation, lr 1e-3 (recommended).** This is what effectively ran: AdamW's update barely changes when the loss is summed rather than averaged. Or another value, chosen by the user. |
 | 11 | Backtest values | Fee per side, latency, position sizing, streak length. The config refuses zeros unless the run is marked a diagnostic. |
-| 12 | `trades` table | Defer until a model needs traded volume (existing DECISION). |
+| 12 | Trades source | Defer until a model needs traded volume. The order book archive has no trades; a second source would be needed. |
 
 ---
 

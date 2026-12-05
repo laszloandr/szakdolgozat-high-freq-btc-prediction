@@ -2,48 +2,68 @@
 
 One loader serves every model. A model declares what it needs (`DataSpec`); it never opens a file.
 
-## Storage layout (`$HFT_DATA_ROOT`)
+## Storage layout (`run.data_root`, `~/hft-data` for real data)
 
 ```
-raw/book/exchange=BINANCE/symbol=BTC-USDT/date=YYYY-MM-DD/data.parquet   immutable, zstd
-raw/_manifest.parquet                    one row per (table, date): rows, first/last ts, max gap, sha256
+lob/bybit-spot-BTCUSDT/YYYY-MM-DD.parquet       one file per UTC day; the immutable input
+lob/bybit-spot-BTCUSDT/_manifest/YYYY-MM-DD.json per-day record: source, raw sha256, checks, status
 features/<feature_set>/<config_hash>/date=YYYY-MM-DD/{X.npy,ts.npy,mid.npy,meta.json}
 labels/<config_hash>/date=YYYY-MM-DD/{y.npy,meta.json}   separate cache: a label change does not rebuild features
-runs/<run_id>/                           one directory per pipeline run (implementation-plan.md §3)
-scratch/                                 ad-hoc output from notebooks; never read by the pipeline
-mlflow.db, mlartifacts/
+runs/<run_id>/                                   one directory per run (pipeline or ingest)
+scratch/                                         ad-hoc output from notebooks; never read by the pipeline
 ```
 
-- One file per UTC day. A day file is sorted by `received_time` and has no duplicate rows.
-- `raw/` is written only by `hft ingest`. Everything else is a cache that can be deleted and rebuilt.
+- `lob/` is written only by `hft ingest` (`data-download.md`). The raw archive files it is built
+  from live in `ingest.raw_dir` (`~/data/lob-raw`) only until their day is verified, then they are
+  deleted. The day files are therefore the input of record; rebuilding one needs a new download.
+- Everything else is a cache that can be deleted and rebuilt.
 - `config_hash` = hash of the resolved feature config (for `features/`) or label config plus the
   feature cache key (for `labels/`). Changing a parameter creates a new directory; nothing is
   overwritten.
 
-## Raw `book` schema
+## Source
+
+Bybit spot BTCUSDT, from Bybit's public historical archive: one zip of JSON-lines messages per UTC
+day, a 200-level book as a snapshot followed by deltas. Observed format, cadence and day boundaries:
+`bybit-format-notes.md`. The earlier Binance data from lakeapi is gone and not comparable.
+
+## Day file schema
+
+One row per order book message whose clock falls inside the day, in file order, after that message
+has been applied to the full 200-level book. Rows are sorted by time.
 
 | Column | Type | Notes |
 |---|---|---|
-| `received_time` | Datetime(ns, UTC) | **The clock.** Strictly non-decreasing within a day. |
-| `origin_time` | Datetime(ns, UTC) | Exchange time. Unreliable (epoch-zero values seen). Informational only. |
-| `bid_{i}_price`, `ask_{i}_price` | Float64 | `i` = 0..19, level 0 is best. |
+| `ts` | Datetime(ms, UTC) | **The clock** (decision 2026-12-05). Bybit's push time, as delivered. Non-decreasing. |
+| `cts` | Datetime(ms, UTC) | Matching-engine time of the book state, as delivered. 1–38 ms before `ts` on the samples. Informational. |
+| `u` | Int64 | Update id. +1 per delta; restarts at 1 after a Bybit service restart. |
+| `seq` | Int64 | Cross sequence; strictly increasing over deltas. |
+| `valid` | Boolean | False while the local book is not known to equal Bybit's (after a sequence violation, until the next snapshot). |
+| `bid_{i}_price`, `ask_{i}_price` | Float64 | `i` = 0..`levels`-1 (`levels` = 10 in the config), level 0 is best. Null if the side has fewer levels. |
 | `bid_{i}_size`, `ask_{i}_size` | Float64 | Base-asset quantity at that level. |
 
-Other columns delivered by lakeapi (for example sequence number, symbol, exchange) are kept as-is.
-On the first real download, print the actual schema and update this table. Do not guess.
+- Column order: `ts, cts, u, seq, valid, bid_0_price, bid_0_size, …, bid_9_size, ask_0_price, …,
+  ask_9_size` (`hft.data.schema`).
+- Precision: prices (1 decimal) and sizes (up to 6 decimals) are parsed exactly and converted to
+  float64 once; float64 holds every delivered value exactly as its nearest double, which round-trips
+  to the delivered string.
+- Day boundary: a file starts at the day's opening snapshot, 0.6–2.2 s after midnight on the
+  samples. The messages between midnight and that snapshot exist only in the previous day's archive
+  file and are not emitted anywhere.
 
-Observed in the old data (saved notebook outputs at `490027e`, two different samples):
-- Normalised 2024-10-15 → 10-31 data: about 6.3 snapshots/s, largest gap 10.3 s.
-- 2025-03-05 → 03-10 predictions file: inter-arrival 0.041–6.17 s, mean 0.155 s.
-
-Sampling is **irregular**. "100 ticks" is not a fixed amount of time.
+Sampling is **irregular and changes over the period**: one message every 200 ms (2025-05 to at least
+2026-03) and every 100 ms (2026-12) on the samples; about 430,000 to 860,000 rows per day. A fixed
+number of rows is not a fixed amount of time.
 
 ## Gaps
 
-`hft.data.gaps` computes, per day, the positions where `received_time[i+1] - received_time[i]`
-exceeds the gap threshold from config. Consumers get a boolean mask.
+`hft.data.gaps` computes, per day, the positions where `ts[i+1] - ts[i]` exceeds the gap threshold
+from config. Consumers get a boolean mask. The ingest already counts these gaps per day with the same
+idea (`ingest.gap_max_s`, 2 s; the largest normal step on the samples is 0.8 s, and Bybit service
+restarts leave about 3 s).
 
-- A window or a label horizon that spans a gap is invalid and is excluded from every dataset.
+- A window or a label horizon that spans a gap, or that contains a row with `valid = false`, is
+  invalid and is excluded from every dataset.
 - Day boundaries are not gaps by themselves; a window may cross midnight if the data is continuous.
   **Open decision 6** (`implementation-plan.md`): confine windows and horizons to one UTC day instead.
 - No forward-fill or interpolation across gaps.
@@ -77,9 +97,9 @@ class DataSpec:            # declared by each model, filled from its config
     feature_set: str
 ```
 
-**DECISION — traded volume.** The `book` table has resting sizes, not traded volume. "Price-volume per
-second" bars need the lakeapi `trades` table as a second raw source. Ask the user whether to ingest
-`trades` before implementing volume in `bars()`.
+**DECISION — traded volume.** The order book has resting sizes, not traded volume. "Price-volume per
+second" bars need a trades feed as a second raw source, which `hft ingest` does not fetch. Ask the
+user before implementing volume in `bars()`.
 
 ## Feature cache and `WindowDataset`
 
@@ -102,8 +122,8 @@ window is a cheap merge.
 ## Labels (`hft.labels`)
 
 - Input: raw `mid = (bid_0_price + ask_0_price) / 2` in Float64.
-- Decision time is `ts[j]`. The future price is the mid of the first snapshot with
-  `received_time >= ts[j] + horizon`.
+- Decision time is `ts[j]`. The future price is the mid of the first row with
+  `ts >= ts[j] + horizon`.
 - Label rules are in `evaluation-protocol.md`; label values are config.
 
 ## Batch/online parity
@@ -115,7 +135,7 @@ same interface later. **DECISION:** live websocket ingestion is out of scope unt
 ## Checklist for any change to data code
 
 - [ ] No pandas/cuDF import; lazy scan; at most one day collected at a time
-- [ ] `received_time` is the only clock used
+- [ ] `ts` is the only clock used
 - [ ] New feature has a perturbation test in `tests/invariants/`
 - [ ] Gaps respected (mask used, nothing filled)
 - [ ] Cache key (`config_hash`) changes when behaviour changes

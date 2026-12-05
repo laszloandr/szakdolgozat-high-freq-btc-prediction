@@ -9,7 +9,6 @@ __pycache__/
 .pytest_cache/
 
 # Ideiglenes könyvtárak és cache-k
-.lake_cache/
 temp/
 *.tmp
 
@@ -44,6 +43,6 @@ legacy/stray-output/
 # Smoke-run output (configs/smoke.yaml)
 .smoke/
 
-# Local secrets (lakeapi / AWS credentials); never committed
+# Local secrets; never committed
 .env
 .env.*

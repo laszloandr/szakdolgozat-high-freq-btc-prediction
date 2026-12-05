@@ -3,6 +3,8 @@
 Observed on 2026-12-05 by downloading and fully scanning two days, one early and one recent:
 2025-05-01 and 2026-12-04, BTCUSDT spot. The scan scripts were exploratory and are not part of the
 package. Everything below is observation unless marked as coming from Bybit's v5 documentation.
+Later the same day, `hft ingest` converted 2025-09-15, 2026-03-15, 2026-08-15 and 2026-12-02 → 12-04;
+what they added is in the last section.
 
 ## Source and file naming
 
@@ -55,8 +57,8 @@ Every line in both files has exactly these keys:
 - The book never held more than 200 levels per side: Bybit deletes the levels that leave the
   200-level window.
 - No crossed book, no side with fewer than 10 levels, no non-positive price or size on either day.
-- `u = 1` (service restart, v5 documentation) did not occur. No snapshot appeared in the middle of a
-  file. Both cases must still be handled.
+- `u = 1` (service restart, v5 documentation) and mid-file snapshots did not occur on these two days.
+  Both occur on 2026-12-03 (see the last section).
 
 ## How a day starts and ends
 
@@ -87,3 +89,20 @@ constant across the period.
 
 A full scan with `json` + `Decimal`-keyed dicts, streaming from the zip, ran in 26 s (2025-05-01) and
 48 s (2026-12-04), with a peak RSS of 25–28 MB. No unzipped copy is written to disk.
+
+## Added by the first `hft ingest` runs
+
+- **Service restarts.** 2026-12-03 has two mid-file snapshots, each after a gap of 3.1 s and 3.6 s,
+  each with `u = 1`, after which deltas continue at `u = 2`. `seq` keeps increasing across them. The
+  book before the gap was consistent (every delta continued the sequence); the snapshot differs from
+  it because the market moved during the outage. `hft ingest` therefore compares only restating
+  snapshots (same `u` as the previous message) and records restarts separately.
+- **Day boundaries.** The closing snapshot of day D equals the opening snapshot of day D+1: the same
+  `ts`, `u` and book (checked for 12-02 → 12-03 and 12-03 → 12-04). 2026-12-03 opens at
+  00:00:02.208, so day D's file can run up to about 2 s past midnight.
+- **Cadence.** 200 ms on 2025-05-01, 2025-09-15 and 2026-03-15 (about 430,000 messages); 100 ms on
+  2026-12-02 → 12-04 (about 860,000). 2026-08-15 has 533,000 messages and a gap warning.
+- **Availability and size.** A HEAD request on every day from 2025-05-01 to 2026-12-04 returned 200
+  for all 583 days; together 39.3 GB, 18–171 MB per day, mean 67 MB.
+- **No other anomaly** on these seven days: no crossed book, thin side, non-positive value, deletion
+  of a missing level, update gap or backwards timestamp; 0 invalid rows.
