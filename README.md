@@ -18,9 +18,24 @@ found three independent defects, each of which invalidates them:
 
 Details and evidence: [`docs/project/discovery-report.md`](docs/project/discovery-report.md).
 
-The pipeline is being rebuilt as a tested, reproducible local package. Plan and progress:
-[`docs/project/implementation-plan.md`](docs/project/implementation-plan.md). Setup instructions will
-be added once the package exists (phase 1). Until then, nothing in this repository is meant to be run.
+The pipeline is being rebuilt as a tested, reproducible local package (`src/hft/`). Plan and progress:
+[`docs/project/implementation-plan.md`](docs/project/implementation-plan.md). The package so far
+contains the configuration, the stage runner and run records; the data, model and evaluation stages
+follow phase by phase. The original root scripts are not meant to be run.
+
+## Setup
+
+Needs macOS on Apple Silicon and [uv](https://docs.astral.sh/uv/) (`brew install uv`).
+
+```bash
+uv sync                                          # Python 3.14 and the locked dependencies
+./scripts/check                                  # lint, format check, fast tests
+uv run hft run --config configs/smoke.yaml       # end-to-end smoke run on no real data
+uv run hft runs list --config configs/smoke.yaml
+```
+
+Every run writes a record (`manifest.json`, `config.yaml`, `run.log`) under the `data_root` set in
+its config file; the smoke config uses `.smoke/`, which is ignored by git.
 
 ## Where things are
 

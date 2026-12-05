@@ -2,8 +2,9 @@
 
 Status:
 - Approved on 2026-12-05.
-- Decisions 1–3 taken (§6).
-- Phase 0 in progress on branch `refactor/phase-0`.
+- Decisions 1–3 taken, plus the Python version from decision 7 (§6).
+- Phase 0 done (PR #1).
+- Phase 1 on branch `refactor/phase-1`.
 
 **Inputs.**
 - `discovery-report.md`: verified findings H1–H13 and N1–N20, at commit `490027e`.
@@ -284,6 +285,15 @@ D5, D7 and O4–O8.
 | `configs/smoke.yaml` | Synthetic data root in a temp directory; a trivial demo stage until real stages exist |
 | `scripts/check`, `scripts/format` | Turn on the existing hooks |
 | `tests/test_hygiene.py` | Import-without-side-effects test; forbidden-pattern grep (`cuda`, `cudf`, `cupy`, `pandas`, `float16`, `autocast`, `GradScaler`, `input(`, `filterwarnings("ignore")`, repo-name and `data_raw`/`data_normalized` literals) |
+
+**As built.** Three deviations from the table above, all to avoid code that nothing uses yet:
+- The synthetic LOB factory moves to phase 2, its first consumer.
+- `src/` has no demo stage. The runner is tested with stages defined in `tests/helpers.py`, and the
+  smoke pipeline stays empty until real stages exist.
+- polars and plotly are added in the phases that first use them.
+
+uv is limited to macOS arm64 (`[tool.uv] environments`), because torch ≥ 2.12 ships macOS 14+
+wheels only.
 
 **Risks.**
 - Over-building the runner. Keep it to an ordered list. The runner gets no plugin system and no DAG.
@@ -576,7 +586,7 @@ Recommendations are marked. Values are never chosen in code (`.claude/rules/conf
 | 4 | Forensic check of the old trading result | A permutation test on the existing March predictions file, outside the refactor, to quantify N1 for the thesis text. Cheap if the file is available locally; needs the user's data. **Optional; the user decides whether the thesis needs it.** |
 | 5 | MLflow | **Defer (recommended);** `hft runs diff` covers comparison. Or adopt it in P7 as an addition to the run record. |
 | 6 | Windows inside one UTC day | **Yes (recommended):** about 0.04 % sample loss, much simpler. Or cross midnight as `data-contract.md` allows, at the cost of cross-day stitching logic. |
-| 7 | Data and label values | Python version; date range and split dates; warm-up `k` (old value 5 days); gap threshold; horizon duration (the old 100 ticks is ~15 s on average but is not a duration); window ticks (old 100); depth (old 10); stride (old 5); embargo. The threshold is set after the P4 evidence. |
+| 7 | Data and label values | **Python 3.14: decided 2026-12-05.** Still open: data root; date range and split dates; warm-up `k` (old value 5 days); gap threshold; horizon duration (the old 100 ticks is ~15 s on average but is not a duration); window ticks (old 100); depth (old 10); stride (old 5); embargo. The threshold is set after the P4 evidence. |
 | 8 | DeepLOB input layout (N13) | **Per level `[ask_p, ask_s, bid_p, bid_s]`, as the original DeepLOB paper and its 1×2 stride-2 convolutions assume (recommended).** Or keep the current all-bids-then-all-asks block, which pairs adjacent same-side levels in the second convolution. |
 | 9 | LSTM dropout | None (the current effective behaviour), or real dropout on the LSTM output with a value from config. |
 | 10 | Batch size | **Batch 1,024, mean loss, no accumulation, lr 1e-3 (recommended).** This is what effectively ran: AdamW's update barely changes when the loss is summed rather than averaged. Or another value, chosen by the user. |

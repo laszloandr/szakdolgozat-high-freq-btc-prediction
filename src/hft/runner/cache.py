@@ -1,0 +1,56 @@
+"""Cache keys: a stage's stored output may be reused only if config, inputs and code all match.
+
+The code component is computed from the source files on disk, so a change to a stage's logic
+invalidates its cache without anyone bumping a version (.claude/skills/pipeline/SKILL.md).
+"""
+
+import hashlib
+import importlib.util
+from pathlib import Path
+
+from hft.config import Config, config_hash, to_plain
+from hft.runner.stage import Stage
+
+
+class RunnerError(Exception):
+    """The pipeline definition or the requested selection is invalid."""
+
+
+def _source_files(module_name: str) -> list[tuple[str, Path]]:
+    spec = importlib.util.find_spec(module_name)
+    if spec is None or spec.origin is None:
+        raise RunnerError(f"cannot locate the source of module {module_name!r}")
+    if spec.submodule_search_locations:
+        files = []
+        for location in spec.submodule_search_locations:
+            root = Path(location)
+            files += [(str(p.relative_to(root)), p) for p in root.rglob("*.py")]
+        return sorted(files)
+    origin = Path(spec.origin)
+    return [(origin.name, origin)]
+
+
+def code_hash(stage: Stage) -> str:
+    digest = hashlib.sha256()
+    for module_name in sorted(stage.code or (stage.fn.__module__,)):
+        digest.update(module_name.encode())
+        for relative, path in _source_files(module_name):
+            digest.update(relative.encode())
+            digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def stage_key(stage: Stage, cfg: Config, upstream_keys: dict[str, str]) -> str:
+    return config_hash(
+        {
+            "stage": stage.name,
+            "config": {s: to_plain(getattr(cfg, s)) for s in stage.config_sections},
+            "seed": cfg.run.seed if stage.seeded else None,
+            "inputs": {name: upstream_keys[name] for name in stage.inputs},
+            "code": code_hash(stage),
+        }
+    )
+
+
+def stage_output(data_root: Path, stage_name: str, key: str) -> Path:
+    return data_root / "cache" / stage_name / key

@@ -18,9 +18,10 @@ The module layout is in §3 of that file.
 | `validation_and_strategy.ipynb` | Demo driver; downloads sample data | `hft` CLI plus one output-free viewer notebook (9) | — | notebook as pipeline entry point. Sample links recorded in `data-download.md` |
 | `legacy/` (was `obsolete/`) | Dead copies (`btc.ipynb`, an older `model_sentiment_visualization.py`); locally also the old `models/`, `results/` and stray output, all ignored by git | stays as reference | reference only | never imported, never used as reference numbers |
 | `README.md`, `README/*.md` | Short README since phase 0; `README/*.md` are the old thesis notes | `README.md`, `docs/` (10) | architecture description (after checking it against the code) | RAPIDS/WSL setup, reported metrics |
-| `requirements.txt` | Pins that do not match the environment that produced the results | `pyproject.toml` + `uv.lock` (1) | — | everything |
 
 Already handled in phase 0:
 - `single_model_parallelism.py`: deleted. Its logic was identical to `III_…`.
 - The nested `szakdolgozat-high-freq-btc-prediction/`: moved to `legacy/stray-output/`.
 - `models/` and `results/`: removed from git tracking and moved to `legacy/`.
+
+Handled in phase 1: `requirements.txt` deleted, replaced by `pyproject.toml` + `uv.lock`.

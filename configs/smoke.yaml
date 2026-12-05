@@ -1,0 +1,7 @@
+# Smoke configuration: synthetic data only, finishes in seconds. Never a result (provisional).
+run:
+  name: smoke
+  seed: 0
+  data_root: .smoke   # relative to the working directory; ignored by git
+  device: cpu
+  provisional: true

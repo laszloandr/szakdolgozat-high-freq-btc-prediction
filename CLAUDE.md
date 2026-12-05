@@ -34,11 +34,13 @@ This project follows the lightweight data science framework in `.claude/` (see `
 
 ## Toolchain
 
-These are chosen in `docs/project/`. Installation starts in phase 1.
+These are chosen in `docs/project/`. Dependencies are added in the phase that first uses them
+(polars from phase 2, plotly from phase 9).
 
 | Concern | Choice | Reason |
 |---|---|---|
-| Language and runtime | Python (version: decision 7) | existing code and PyTorch |
+| Language and runtime | Python 3.14 | every planned package ships Apple Silicon wheels for it; supported until 2030 (decision 7) |
+| CLI | argparse (standard library) | no extra dependency for a handful of subcommands |
 | Environment and dependencies | uv + `uv.lock` | the lock file pins the environment, with no container (requirements D7 and M2) |
 | Data handling | polars (lazy scans) | stays within the memory budget one day at a time (M1); replaces pandas/cuDF |
 | Configuration | pydantic + YAML | the whole config is validated before any stage runs (R7) |
@@ -50,11 +52,11 @@ These are chosen in `docs/project/`. Installation starts in phase 1.
 
 ## Commands
 
-None exist yet. Phase 1 adds the following:
+The pipeline has no real stages yet. They are added from phase 2 onward.
 
 | Task | Command |
 |---|---|
-| Set up the environment | `uv sync` |
+| Set up the environment | `uv sync` (Python 3.14, macOS arm64 only: `[tool.uv] environments`) |
 | Fast check (lint + fast tests) | `./scripts/check` |
 | All tests | `uv run pytest` |
 | Run the whole pipeline | `uv run hft run --config configs/<name>.yaml` |
@@ -65,8 +67,9 @@ None exist yet. Phase 1 adds the following:
 
 | What | Where |
 |---|---|
-| Code | `src/hft/` (from phase 1) |
-| Configuration | `configs/` |
+| Code | `src/hft/` (runner in `src/hft/runner/`, stage list in `src/hft/pipeline.py`) |
+| Tests | `tests/` (shared helpers in `tests/helpers.py`) |
+| Configuration | `configs/` (`smoke.yaml`: no real data, `data_root: .smoke`) |
 | Input data (immutable) | `$HFT_DATA_ROOT/raw/`, outside the repo and outside cloud-synced folders |
 | Stored intermediate results | `$HFT_DATA_ROOT/features/`, `$HFT_DATA_ROOT/labels/` |
 | Runs | `$HFT_DATA_ROOT/runs/<run_id>/` |
@@ -84,6 +87,10 @@ None exist yet. Phase 1 adds the following:
 - The backtest buys at the ask, sells at the bid, and includes fees and latency; there is no
   end-of-day close (D6).
 - Nothing under `legacy/` is imported or used as a reference value.
+- A stage declares its config sections, inputs and code packages; it never sets up its own logging,
+  paths or run bookkeeping (`src/hft/runner/stage.py`).
+- `tests/test_hygiene.py` forbids CUDA, cuDF, CuPy, pandas, float16, AMP, `input()`, global warning
+  filters, swallowed exceptions and hard-coded data paths in `src/`.
 - The user runs anything that needs lakeapi credentials or takes hours (`docs/project/refactor-plan.md`).
 - Refactor rules and the definition of done: `docs/project/refactor-plan.md`,
   `docs/project/implementation-plan.md` §4.12.
@@ -102,6 +109,7 @@ None exist yet. Phase 1 adds the following:
 ## Decisions that belong to the developer
 
 Open decisions are listed in `docs/project/implementation-plan.md` §6. Among them:
+- data root for real data (needed in phase 2);
 - data range and split dates; warm-up days; gap threshold;
 - horizon, threshold, window, depth and stride;
 - the DeepLOB input layout and LSTM dropout;

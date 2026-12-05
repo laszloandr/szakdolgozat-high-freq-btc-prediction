@@ -40,3 +40,6 @@ results/
 legacy/models/
 legacy/results/
 legacy/stray-output/
+
+# Smoke-run output (configs/smoke.yaml)
+.smoke/

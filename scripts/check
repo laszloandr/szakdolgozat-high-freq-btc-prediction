@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Fast check: lint, format check and the fast test suite (everything not marked slow).
+# Also run by the Claude Code Stop hook (.claude/hooks/stop-check.sh).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+uv run --quiet ruff check
+uv run --quiet ruff format --check
+uv run --quiet pytest -m "not slow" -q

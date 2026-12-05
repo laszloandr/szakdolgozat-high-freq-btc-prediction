@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Format one file: sort imports and apply ruff format. Only Python files under src/ and tests/ are
+# touched. Called after each edit by the Claude Code hook (.claude/hooks/post-edit-format.sh).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+f="${1:?usage: scripts/format <file>}"
+case "$f" in "$PWD"/*) f="${f#"$PWD"/}" ;; esac
+case "$f" in
+  src/*.py | tests/*.py) ;;
+  *) exit 0 ;;
+esac
+uv run --quiet ruff check --select I --fix --quiet "$f"
+uv run --quiet ruff format --quiet "$f"
