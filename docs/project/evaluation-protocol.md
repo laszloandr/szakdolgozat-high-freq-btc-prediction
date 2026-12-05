@@ -28,7 +28,7 @@ y    = UP if r > +threshold, DOWN if r < -threshold, else FLAT
 ```
 
 - The horizon is a duration, not a tick count. `mid` is raw Float64. As-of lookup and gap rule are in
-  `/data-contract`.
+  `data-contract.md`.
 - The threshold may be a fixed number or a causal quantity (for example a multiple of trailing spread
   or volatility). Which, and its value, is config.
 - Anything that helps choose the threshold is computed on the **train split only**.

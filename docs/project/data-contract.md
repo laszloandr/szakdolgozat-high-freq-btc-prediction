@@ -7,16 +7,18 @@ One loader serves every model. A model declares what it needs (`DataSpec`); it n
 ```
 raw/book/exchange=BINANCE/symbol=BTC-USDT/date=YYYY-MM-DD/data.parquet   immutable, zstd
 raw/_manifest.parquet                    one row per (table, date): rows, first/last ts, max gap, sha256
-features/<feature_set>/<config_hash>/date=YYYY-MM-DD/{X.npy,ts.npy,mid.npy,y.npy,meta.json}
-runs/<run_id>/                           one directory per pipeline run — layout in /pipeline
+features/<feature_set>/<config_hash>/date=YYYY-MM-DD/{X.npy,ts.npy,mid.npy,meta.json}
+labels/<config_hash>/date=YYYY-MM-DD/{y.npy,meta.json}   separate cache: a label change does not rebuild features
+runs/<run_id>/                           one directory per pipeline run (implementation-plan.md §3)
 scratch/                                 ad-hoc output from notebooks; never read by the pipeline
 mlflow.db, mlartifacts/
 ```
 
 - One file per UTC day. A day file is sorted by `received_time` and has no duplicate rows.
 - `raw/` is written only by `hft ingest`. Everything else is a cache that can be deleted and rebuilt.
-- `config_hash` = hash of the resolved feature/label config. Changing a parameter creates a new
-  directory; nothing is overwritten.
+- `config_hash` = hash of the resolved feature config (for `features/`) or label config plus the
+  feature cache key (for `labels/`). Changing a parameter creates a new directory; nothing is
+  overwritten.
 
 ## Raw `book` schema
 
@@ -30,8 +32,11 @@ mlflow.db, mlartifacts/
 Other columns delivered by lakeapi (for example sequence number, symbol, exchange) are kept as-is.
 On the first real download, print the actual schema and update this table. Do not guess.
 
-Observed in the original 16-day sample: about 6.3 snapshots/s, inter-arrival 0.04–6 s, largest gap
-10.3 s. Sampling is **irregular**. "100 ticks" is not a fixed amount of time.
+Observed in the old data (saved notebook outputs at `490027e`, two different samples):
+- Normalised 2024-10-15 → 10-31 data: about 6.3 snapshots/s, largest gap 10.3 s.
+- 2025-03-05 → 03-10 predictions file: inter-arrival 0.041–6.17 s, mean 0.155 s.
+
+Sampling is **irregular**. "100 ticks" is not a fixed amount of time.
 
 ## Gaps
 
@@ -40,6 +45,7 @@ exceeds the gap threshold from config. Consumers get a boolean mask.
 
 - A window or a label horizon that spans a gap is invalid and is excluded from every dataset.
 - Day boundaries are not gaps by themselves; a window may cross midnight if the data is continuous.
+  **Open decision 6** (`implementation-plan.md`): confine windows and horizons to one UTC day instead.
 - No forward-fill or interpolation across gaps.
 
 ## Loader API (`hft.data.loader`)
@@ -78,7 +84,7 @@ second" bars need the lakeapi `trades` table as a second raw source. Ask the use
 ## Feature cache and `WindowDataset`
 
 - `X.npy` float32 `[n_rows, n_features]`, `ts.npy` int64 ns, `mid.npy` float64 (raw mid),
-  `y.npy` int8 (`-1` = no valid label). Opened with `np.load(..., mmap_mode="r")`.
+  `y.npy` int8 in the separate `labels/` cache (`-1` = no valid label). Opened with `np.load(..., mmap_mode="r")`.
 - The dataset holds an index of valid end positions `j`. Sample `j` returns
   `X[j-W+1 : j+1]` and `y[j]`. It never copies the full array.
 - Valid `j`: the window and the label horizon contain no gap, and `y[j] != -1`.
@@ -98,7 +104,7 @@ window is a cheap merge.
 - Input: raw `mid = (bid_0_price + ask_0_price) / 2` in Float64.
 - Decision time is `ts[j]`. The future price is the mid of the first snapshot with
   `received_time >= ts[j] + horizon`.
-- Label rules are in `/eval-protocol`; label values are config.
+- Label rules are in `evaluation-protocol.md`; label values are config.
 
 ## Batch/online parity
 

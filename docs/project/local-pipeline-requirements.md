@@ -55,7 +55,7 @@ Legend: unmarked = met by the design · **⚠** = met with a named shortfall · 
 - T2. Same config and seed give the same result. **⚠** on the same device and library versions;
   GPU-backed operations are not guaranteed bit-identical across them, so reproducibility is checked
   within a tolerance
-- T3. A complete log exists for every run. → `run.log` + `events.jsonl` in the run directory
+- T3. A complete log exists for every run. → `run.log` + `manifest.json` in the run directory
 - T4. No result depends on information from the future. → invariant tests, causal feature and label
   rules, stop-hook
 - T5. The test split is used once, on purpose. → loader guard, `eval --final`, test log

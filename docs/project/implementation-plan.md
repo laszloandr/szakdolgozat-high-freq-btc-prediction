@@ -1,6 +1,9 @@
 # Implementation plan
 
-Status: **proposal, awaiting approval.** Nothing in it has been implemented.
+Status:
+- Approved on 2026-12-05.
+- Decisions 1–3 taken (§6).
+- Phase 0 in progress on branch `refactor/phase-0`.
 
 **Inputs.**
 - `discovery-report.md`: verified findings H1–H13 and N1–N20, at commit `490027e`.
@@ -54,7 +57,7 @@ Each finding falls into one of three groups:
 |---|---|---|
 | H7: overlapping files, epoch-zero `origin_time` | Daily ingest with deduplication; `received_time` as the only clock | Overlapping synthetic chunks give no duplicate rows; manifest counters |
 | H9: CUDA at import, cuDF/CuPy, AMP | `hft.device`, polars, plain float32 | Import of all modules prints nothing on CPU; grep test for `cuda`, `cudf`, `cupy`, `autocast`, `GradScaler`, `float16` |
-| H10: duplicate trainer, `obsolete/`, nested directory, paths | Deleted in phase 0; paths from config | No repo name, `data_normalized` or `data_raw` literal in `src/` |
+| H10: duplicate trainer, `obsolete/`, nested directory, paths | Duplicate and nested directory removed in phase 0; `obsolete/` kept as `legacy/` (decision 2); paths from config | No repo name, `data_normalized` or `data_raw` literal in `src/` |
 | H12: artifacts in git, every tick plotted | Untracked in phase 0; downsampling in phase 9 | No tracked file over 1 MB; point limit per trace |
 | N7: stale classification report | New trainer writes per-epoch metrics from that epoch | Test: improvement at epoch 3 records epoch 3's metrics |
 | N8: gradient accumulation and loss bookkeeping | Micro-batches and accumulation dropped (decision 10) | Logged train loss is on the cross-entropy scale (test against a fixed batch) |
@@ -247,9 +250,11 @@ purpose.
 | `refactor-plan.md` | Replace the phase table with a pointer to this plan; keep the rules |
 | `README.MD` | Replace with a short README: what the project is, that the reported metrics are invalid and why (one paragraph, linking `discovery-report.md`), and that setup follows in phase 1 (decision 3) |
 | `CLAUDE.md` (new) | Purpose, data root, stage list, docs pointers, tool choices with reasons (uv, polars, pydantic, torch, ruff, pytest), fast-check command |
-| `single_model_parallelism.py`, `obsolete/`, nested `szakdolgozat-high-freq-btc-prediction/` | `git rm` |
-| `results/`, `models/` | `git rm -r --cached`; local copies kept or moved per decision 2 |
-| `.gitignore` | Add `data/`, `models/`, `results/`, `runs/`, `.lake_cache/`, `.venv/` |
+| `single_model_parallelism.py` | `git rm` |
+| `obsolete/` | `git mv obsolete legacy`; reference code, never imported (decision 2) |
+| `results/`, `models/`, nested `szakdolgozat-high-freq-btc-prediction/` | `git rm -r --cached`; local copies moved into `legacy/` and ignored (decision 2) |
+| `.gitignore` | Add `data/`, `models/`, `results/`, `runs/`, `*.parquet`, `*.pt`, `.venv/`, the ignored `legacy/` subfolders, `.claude/settings.local.json` |
+| `.claude/`, `docs/project/` | Commit them; they were never tracked |
 | Tracked notebooks | Strip outputs. Record the Google Drive sample links from `validation_and_strategy.ipynb` in `docs/project/data-download.md` first, as a note, not fetched. |
 
 **Risks.** The README change is visible to anyone reading the thesis repo, so the user approves the
@@ -532,6 +537,7 @@ covers N14.
 - The plan for the phase is approved (`/plan`), on its own branch.
 - The acceptance tests above are written first, seen failing, then passing.
 - `./scripts/check` is green and the smoke run is green.
+- `src/` has no pandas, cuDF or CUDA references and no parameter values in code.
 - For phases 3, 4, 5, 7 and 8, the validity-reviewer agent has reviewed the change.
 - The status table in `known-defects.md` is updated; new findings are recorded as `open` and not
   fixed in passing.
@@ -564,9 +570,9 @@ Recommendations are marked. Values are never chosen in code (`.claude/rules/conf
 
 | # | Decision | Options and consequences |
 |---|---|---|
-| 1 | Adopt this plan in place of `refactor-plan.md`'s phase table | **Yes (recommended).** No: keep the 12 phases, including MLflow and replay. |
-| 2 | Old checkpoints and HTML reports | **Move them under the data root as `legacy/`, untracked (recommended)**, or drop them locally too. Either way they leave the index. |
-| 3 | README now | **Short README in phase 0 saying the published metrics are invalid (recommended)**, or leave it until phase 10. Leaving it means the repo keeps showing results known to be wrong. |
+| 1 | Adopt this plan in place of `refactor-plan.md`'s phase table | **Decided 2026-12-05: yes.** |
+| 2 | Old checkpoints and HTML reports | **Decided 2026-12-05:** `obsolete/` is renamed `legacy/`. The old `models/`, `results/` and stray output move into it locally and are ignored by git. |
+| 3 | README now | **Decided 2026-12-05:** short README in phase 0 saying the published metrics are invalid. |
 | 4 | Forensic check of the old trading result | A permutation test on the existing March predictions file, outside the refactor, to quantify N1 for the thesis text. Cheap if the file is available locally; needs the user's data. **Optional; the user decides whether the thesis needs it.** |
 | 5 | MLflow | **Defer (recommended);** `hft runs diff` covers comparison. Or adopt it in P7 as an addition to the run record. |
 | 6 | Windows inside one UTC day | **Yes (recommended):** about 0.04 % sample loss, much simpler. Or cross midnight as `data-contract.md` allows, at the cost of cross-day stitching logic. |

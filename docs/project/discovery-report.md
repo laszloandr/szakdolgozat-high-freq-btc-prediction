@@ -3,6 +3,15 @@
 Independent review of the repository at commit `490027e` (HEAD of `main`, 2026-12-04). No code was
 changed. Line numbers refer to the files at that commit.
 
+> **After phase 0:**
+> - `models/` and `results/` were removed from git tracking and moved locally into `legacy/`.
+> - `obsolete/` became `legacy/`.
+> - `single_model_parallelism.py` was deleted.
+> - Notebook outputs were stripped.
+>
+> Every path and notebook output cited below is still available at `490027e`
+> (`git show 490027e:<path>`).
+
 **How it was produced.**
 - Code structure: the codebase-memory index (213 nodes, 60 call edges).
 - Source and evidence: every live module read in full.
