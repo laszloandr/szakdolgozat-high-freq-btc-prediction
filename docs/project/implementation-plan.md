@@ -1,0 +1,597 @@
+# Implementation plan
+
+Status:
+- Approved on 2026-12-05.
+- Decisions 1–3 taken (§6).
+- Phase 0 in progress on branch `refactor/phase-0`.
+
+**Inputs.**
+- `discovery-report.md`: verified findings H1–H13 and N1–N20, at commit `490027e`.
+- The long-term requirements: `local-pipeline-requirements.md`, `data-contract.md`,
+  `evaluation-protocol.md` and `data-download.md`.
+- The existing refactoring docs: `refactor-plan.md`, `file-map.md` and `known-defects.md`.
+- The framework rules in `.claude/rules/`.
+
+**Relation to `refactor-plan.md`.**
+- If approved, this plan replaces that file's phase table.
+- Its rules 1–8 stay in force: in-place `git mv`, do not reproduce old metrics, one phase per branch,
+  tests first, literals move to config unchanged, delete dead code, scope discipline, and the user
+  runs anything long or credentialed.
+- The phase order and scope change for the reasons given in §2.
+
+---
+
+## 1. Assessment of the discovery findings
+
+Each finding falls into one of three groups:
+
+- **Fix.** The defect would carry into the target design unless something deliberately prevents it.
+  It needs a design constraint and a test.
+- **Obsolete.** The code that causes it is deleted or replaced by the target architecture. It still
+  needs a guard test, so the defect cannot come back in the new code.
+- **Irrelevant.** It concerns old artifacts or documentation that the target does not use. No work
+  beyond recording it.
+
+### 1.1 Fix: these become requirements and tests
+
+| Finding | Why it is not just "obsolete" | Design answer | Phase |
+|---|---|---|---|
+| **N1 / H8**: predictions shuffled and offset by a window | Any new eval that collects predictions from a loader can repeat it. It is the single most damaging defect. | A `Predictions` record that carries its own decision timestamp, taken from the dataset, never from position. Eval iterates sequentially. Joins with prices go by timestamp only. | 7 |
+| **H1 / N3**: self-tail normalisation | The idea of pooled statistics survives in the target, so the order of operations must be made explicit. | Statistics for day D come only from days D−k…D−1. Warm-up days produce no features. | 3 |
+| **H2 / N2**: labels from z-scores | Normalised and raw arrays live side by side in the cache. | Labels are a separate stage whose only input is raw Float64 mid. The function signature does not accept features. | 4 |
+| **H5**: threshold only ever applied to z-scores | The value has to be chosen anew. | A threshold-evidence report on train days only. The user sets the value. This is a gate before any result-producing training. | 4 |
+| **H3**: row-counted windows across gaps | Irregular sampling is a property of the data. | Gap mask per day; horizon as a duration; invalid windows excluded. | 2, 5 |
+| **H4**: fractional split, val reported as test | The splitting logic is new code. | Date-based splits plus embargo from config, validated before any work starts; a guard on the test split. | 5 |
+| **H6 / N15**: frictionless backtest, wrong metric definitions | The backtest is rewritten, but the streak strategy is ported. | Fees, latency, buys at the ask and sells at the bid; no sessions; daily net Sharpe on calendar days; gross and net both reported. | 8 |
+| **N6**: float16 storage | Fixing H2 inside a float16 path turns every 2025 price into `inf`. | Features float32, mid float64. A grep test forbids `float16` in `src/`. | 3, 4 |
+| **N9**: eval parameters not tied to the model | A model can be scored with labels it was not trained on. | The checkpoint carries its `DataSpec` and the training run's effective config. Eval refuses a mismatch. | 6, 7 |
+| **N11**: swallowed failures, global `filterwarnings` | Easy to reintroduce. | The runner marks the stage failed and writes no output. A check forbids bare `except: pass` and global warning filters in `src/`. | 1 and every later phase |
+| **N13**: feature column layout | The DeepLOB convolutions assume a particular layout. | Choose the layout explicitly (decision 8) and assert it in a test. | 3, 6 |
+| **N17**: unversioned input | Required by reproducibility rule T1 in `local-pipeline-requirements.md` (traceable code, config, data and seed). | A raw manifest with sha256 per day; run records reference input days by hash. | 1, 2 |
+| **H11 (seeds, config, tests)** | — | `set_seed` driven by config, pydantic config, tests for every stage. | 1 |
+| **N16**: notebook outputs not from the code shown | Process rule. | Notebooks are committed without outputs, and the fast check enforces it. | 0 |
+
+### 1.2 Obsolete after refactoring, with a guard test
+
+| Finding | Removed by | Guard |
+|---|---|---|
+| H7: overlapping files, epoch-zero `origin_time` | Daily ingest with deduplication; `received_time` as the only clock | Overlapping synthetic chunks give no duplicate rows; manifest counters |
+| H9: CUDA at import, cuDF/CuPy, AMP | `hft.device`, polars, plain float32 | Import of all modules prints nothing on CPU; grep test for `cuda`, `cudf`, `cupy`, `autocast`, `GradScaler`, `float16` |
+| H10: duplicate trainer, `obsolete/`, nested directory, paths | Duplicate and nested directory removed in phase 0; `obsolete/` kept as `legacy/` (decision 2); paths from config | No repo name, `data_normalized` or `data_raw` literal in `src/` |
+| H12: artifacts in git, every tick plotted | Untracked in phase 0; downsampling in phase 9 | No tracked file over 1 MB; point limit per trace |
+| N7: stale classification report | New trainer writes per-epoch metrics from that epoch | Test: improvement at epoch 3 records epoch 3's metrics |
+| N8: gradient accumulation and loss bookkeeping | Micro-batches and accumulation dropped (decision 10) | Logged train loss is on the cross-entropy scale (test against a fixed batch) |
+| N10: raw-price lookup by clipped dates | Raw store by UTC day; as-of join | Backtest on a request inside a day returns real prices or raises |
+| N12: training ignores the date range inside files | Splits by day from config | All dataset timestamps lie inside the configured split |
+| N14: visualisation scripts do not match pipeline outputs | Viz reads the run's artifacts | Smoke run from predictions to figure |
+| N18: `input()` in pipeline code | CLI only | Grep check |
+| N20: minor code smells | Rewrite | — |
+
+### 1.3 Irrelevant to the target: record only
+
+| Finding | Why it needs no work |
+|---|---|
+| N4: epoch-1 checkpoint | The old model is not carried forward (refactor rule 2). Its lesson, recording every epoch, is covered by N7's guard. |
+| N5: training code not runnable from HEAD | The old metrics are not reproduced. Only relevant if the user wants a forensic check (decision 4). |
+| N19: misleading notebook "accuracy" | The notebook is replaced. `evaluation-protocol.md` defines the metrics. |
+| H11 / H13: README mismatches (`split_batches`, ratios, WSL/RAPIDS) | The README is replaced. Where code and README disagree, the code's value moves to config (rule 5). |
+| H6: "next-day close" | The block was unreachable, and the backtest is rewritten anyway. |
+
+### 1.4 Corrections the documentation needs (phase 0)
+
+`discovery-report.md` §6 lists statements in `docs/project/` that the code contradicts:
+
+- **D6:** the "next-day close" description is wrong.
+- **D8:** the "all modules fail" claim is too strong.
+- **D9 and `file-map.md:14`:** the description of the duplicate trainer is backwards.
+- **D4:** a separate March evaluation exists.
+- **D13:** misses the shuffle.
+- **`data-contract.md:33`:** mixes figures from two samples.
+- **`file-map.md:8`:** wrong description of the ingest notebook.
+
+These are fixed first, so later phases do not build on wrong descriptions. New entries are added to
+`known-defects.md`:
+
+| New ID | From | Title |
+|---|---|---|
+| D14 | N1 | Predictions are permuted in time and stamped one window early |
+| D15 | N6 | float16 storage makes raw prices infinite |
+| D16 | N9 | Evaluation parameters are not bound to the trained model |
+| D17 | N11 | Failures are swallowed and output looks complete |
+| D18 | N13 | Feature column layout is implicit |
+
+---
+
+## 2. Assessment of the requirements in `docs/project/`
+
+The requirements are sound. Every one of them answers a defect that actually occurred. The changes
+below remove complexity that no current requirement needs, and close gaps between the docs and the
+framework.
+
+### 2.1 Keep unchanged
+
+- Causal per-day normalisation.
+- Raw-mid labels with a time horizon.
+- Gap mask.
+- Date splits with embargo and test guard.
+- Baselines and per-day metrics.
+- Cost-aware backtest.
+- Daily, atomic, resumable ingest with a manifest.
+- Run directory with a manifest.
+- Content-keyed stage caches.
+- Polars instead of pandas/cuDF.
+- Plain float32 on MPS or CPU.
+
+### 2.2 Simplify
+
+| Current docs | Proposal | Reason |
+|---|---|---|
+| `features/<hash>/…/{X, ts, mid, y}`: labels inside the feature cache | Two caches: `features/<hash>/` (X, ts, mid) and `labels/<hash>/` (y) | Requirement R2: changing the threshold must not rebuild normalisation. It also makes "labels never see features" structural (D2). |
+| Windows may cross midnight when the data is continuous (`data-contract.md:42`) | Windows and horizons stay inside one UTC day (decision 6) | At ~545k rows/day, a 100-tick window plus a ~15 s horizon loses about 0.04 % of samples. In exchange, the dataset becomes a per-day index with no cross-file stitching, which is the source of H3/H7-type bugs. |
+| `run.log` + `events.jsonl` + `manifest.json` + `metrics.json` | `run.log`, `manifest.json`, `metrics.json` | `events.jsonl` serves no listed requirement. The manifest already holds per-stage status (O4). |
+| MLflow as the comparison index (R5, phase 7) | `hft runs list / show / diff` over the JSON files. MLflow deferred (decision 5). | The `run-record` skill: MLflow "is never a mandatory dependency". With one user, diffing JSON covers R5 until the number of runs makes it a bottleneck. |
+| Trainer keeps AdamW, early stopping and checkpointing, drops AMP | Also drop micro-batches and gradient accumulation | They existed for a 4 GB GPU. On unified memory a plain batch is simpler, and N8 disappears. Re-add only when a measured memory limit requires it. |
+
+### 2.3 Defer, each with a condition to reopen it
+
+| Deferred | Reopen when |
+|---|---|
+| `hft replay` (batch/online parity, old phase 10) | A live feed is decided on (`local-pipeline-requirements.md` §7 already rules out live trading for now) |
+| `bars()` and `trades` ingestion | A model needs traded volume (existing DECISION in `data-contract.md`) |
+| Walk-forward mode | A single chronological split gives results worth stress-testing |
+| `hft runs gc`, run lock, OS notification | Disk fills, two heavy jobs collide, or a training run exceeds about an hour. Each is small; none is needed on day one. |
+| MLflow | Comparing more than about 20 runs by `runs diff` becomes slow |
+
+### 2.4 Gaps between the docs and the framework (closed in phases 0 and 1)
+
+- **No root `CLAUDE.md`.** The framework requires one: tools with reasons, commands, data root,
+  the fast-check command (`.claude/rules/framework.md`).
+- **The docs cite skills that do not exist:** `/lob-download`, `/data-contract`, `/eval-protocol`,
+  `/viz`, `/add-model`. Replace them with links to the actual files (`data-download.md`,
+  `data-contract.md`, `evaluation-protocol.md`) or to the existing framework skills.
+- **The hooks are inert.** `scripts/check` and `scripts/format` do not exist, and
+  `DS_IMMUTABLE_PATHS` is unset. Requirement D5 (fast feedback) is not yet met.
+- **`docs/test-log.md`**, which `evaluation-protocol.md` uses for final test runs, does not exist.
+
+---
+
+## 3. Target architecture
+
+```
+src/hft/
+  config.py        pydantic models for every config section; load + validate + resolve
+  device.py        get_device(cfg) -> torch.device; no side effects at import
+  seed.py          set_seed(seed)
+  runner/          stage registry (ordered list), cache keys, atomic output, run dir, manifest, logging
+  runs.py          list / show / diff over run directories
+  data/
+    schema.py      raw book schema, column-order helpers
+    store.py       path layout under $HFT_DATA_ROOT, day iteration, as-of lookup
+    ingest.py      daily lakeapi download, dedup, quality gate, manifest
+    gaps.py        per-day gap mask
+  features/
+    normalize.py   per-day sufficient statistics; causal z-score; feature cache writer
+  labels/
+    forward.py     raw-mid forward return over a duration -> {DOWN, FLAT, UP, invalid}
+    evidence.py    |r| distribution, class balance per candidate threshold, spread (train only)
+  datasets/
+    splits.py      Split enum, date ranges, embargo validation, test guard
+    windows.py     WindowDataset over memmapped day caches; valid-index construction
+  models/
+    base.py        Forecaster protocol + DataSpec
+    baselines.py   majority, stratified, persistence, imbalance_l1
+    deeplob.py     DeepLOB (float32, device-agnostic)
+  train/           training loop, early stopping, checkpoint + resume, per-epoch metrics
+  eval/
+    predictions.py Predictions(ts, y_true, y_pred, proba): ordered, timestamped
+    metrics.py     metric set per split and per day; baselines in the same table
+  backtest/        fills (ask/bid, latency, fees), streak strategy, P&L and metrics
+  viz/             downsampled figures and HTML report from run artifacts
+  cli.py           hft ingest | features | labels | train | eval | backtest | report | run | runs
+configs/           smoke.yaml (synthetic), base.yaml (real data); values from the user
+tests/             unit/, invariants/ (causality, alignment, guards), smoke/
+scripts/check      ruff + pytest -m "not slow"   (the hook target)
+scripts/format     ruff format <file>
+```
+
+**Contracts that make the critical defects structurally impossible.** These matter more than any
+individual fix.
+
+1. `labels.forward(ts: int64[], mid_raw: float64[], cfg)` never receives a feature array, so H2 is
+   ruled out by the signature.
+2. `features.normalize.stats_for(day)` reads only cached statistics of earlier days, so H1 is ruled
+   out by construction and checked by the perturbation test.
+3. `WindowDataset[i]` returns `(x, y, ts_decision)`, and `Predictions` requires `ts`. There is no
+   positional alignment anywhere, so N1 and H8 are ruled out.
+4. `LobLoader.days(Split.TEST)` raises unless `allow_test=True`, and only `eval --final` passes it.
+   This rules out H4 test leakage.
+5. The backtest takes `Predictions` plus the raw store and fills strictly after `ts + latency`,
+   which rules out H6's same-row fills.
+
+**Stages in `hft run`** (a fixed order; no DAG):
+
+```
+features → labels → train → eval → backtest → report
+```
+
+- `ingest` is separate. The user runs it, it needs credentials, and its output is the immutable
+  input, not a run artifact.
+- Splits and windows are not stages. The index is cheap to compute from config and the caches.
+
+**Run directory:** `$HFT_DATA_ROOT/runs/<run_id>/{manifest.json, config.yaml, run.log, metrics.json,
+artifacts/}`. The manifest records:
+
+- git sha and dirty flag
+- resolved config
+- input day hashes
+- per-stage status, duration and cache hit or miss
+- seed
+- environment (`uv.lock` hash, torch version, device)
+- `provisional` flag and reasons: dirty tree, smoke config, frictionless backtest
+- reproducibility gaps
+
+**Cache key** = hash(declared config section, upstream keys or input hashes, source of the stage's
+package). Logic changes invalidate the cache mechanically, not by a hand-bumped version.
+
+---
+
+## 4. Phases
+
+Every phase ends with the definition of done in §4.12. Phases 0–4 produce no model result on
+purpose.
+
+### Phase 0: Ground truth and repository hygiene
+**Goal.** Make the repository honest and the documentation consistent before any code moves.
+**Depends on.** Approval of this plan; decisions 1–3.
+
+| Item | Action |
+|---|---|
+| `known-defects.md`, `file-map.md`, `data-contract.md` | Apply the corrections in §1.4; add D14–D18; replace references to non-existent skills (§2.4) |
+| `refactor-plan.md` | Replace the phase table with a pointer to this plan; keep the rules |
+| `README.MD` | Replace with a short README: what the project is, that the reported metrics are invalid and why (one paragraph, linking `discovery-report.md`), and that setup follows in phase 1 (decision 3) |
+| `CLAUDE.md` (new) | Purpose, data root, stage list, docs pointers, tool choices with reasons (uv, polars, pydantic, torch, ruff, pytest), fast-check command |
+| `single_model_parallelism.py` | `git rm` |
+| `obsolete/` | `git mv obsolete legacy`; reference code, never imported (decision 2) |
+| `results/`, `models/`, nested `szakdolgozat-high-freq-btc-prediction/` | `git rm -r --cached`; local copies moved into `legacy/` and ignored (decision 2) |
+| `.gitignore` | Add `data/`, `models/`, `results/`, `runs/`, `*.parquet`, `*.pt`, `.venv/`, the ignored `legacy/` subfolders, `.claude/settings.local.json` |
+| `.claude/`, `docs/project/` | Commit them; they were never tracked |
+| Tracked notebooks | Strip outputs. Record the Google Drive sample links from `validation_and_strategy.ipynb` in `docs/project/data-download.md` first, as a note, not fetched. |
+
+**Risks.** The README change is visible to anyone reading the thesis repo, so the user approves the
+wording. Removing tracked artifacts does not shrink history (66 MB stays in `.git`). Rewriting history
+is out of scope unless the user asks.
+**Acceptance.**
+- `git ls-files` has no file over 1 MB.
+- No tracked notebook contains outputs.
+- `known-defects.md` status table lists D1–D18.
+- No document references a skill that does not exist.
+
+### Phase 1: Scaffold and pipeline skeleton
+**Goal.** An installable package with config, device, seeding, stage runner, run records and the
+fast check, proven end to end on synthetic data. This serves requirements R1, R7, R8, T1, T3, D1–D3,
+D5, D7 and O4–O8.
+**Depends on.** Phase 0.
+
+| Item | Action |
+|---|---|
+| `pyproject.toml`, `uv.lock` | Python version (decision 7), torch, polars, pydantic, pyyaml, plotly; dev: ruff, pytest. `requirements.txt` removed. |
+| `hft/config.py` | Top-level `Config` with sections `data`, `features`, `labels`, `splits`, `model`, `train`, `eval`, `backtest`, `viz`, `run`. Unknown keys rejected. Cross-field checks (embargo ≥ window + horizon) added in phase 5. |
+| `hft/device.py`, `hft/seed.py` | `get_device("auto"/"cpu"/"mps")`; `set_seed` covering python, numpy and torch |
+| `hft/runner/` | Stage registration, cache key, temp-dir-then-rename output, run directory, manifest (written on failure too), logging to `run.log` and terminal; `--from/--to/--force` |
+| `hft/runs.py` | `hft runs list / show / diff` |
+| `hft/cli.py` | `hft run --config`, `hft runs …`; one subcommand per stage added as each phase lands |
+| `tests/factories.py` | Synthetic LOB day generator (configurable rate, gaps, levels, price path), reused by every later phase |
+| `configs/smoke.yaml` | Synthetic data root in a temp directory; a trivial demo stage until real stages exist |
+| `scripts/check`, `scripts/format` | Turn on the existing hooks |
+| `tests/test_hygiene.py` | Import-without-side-effects test; forbidden-pattern grep (`cuda`, `cudf`, `cupy`, `pandas`, `float16`, `autocast`, `GradScaler`, `input(`, `filterwarnings("ignore")`, repo-name and `data_raw`/`data_normalized` literals) |
+
+**Risks.**
+- Over-building the runner. Keep it to an ordered list. The runner gets no plugin system and no DAG.
+- Mechanical source hashing must include the stage's whole package, or a change in a helper will not
+  invalidate the cache.
+
+**Acceptance.**
+- `uv sync && ./scripts/check` is green on a clean clone.
+- `uv run hft run --config configs/smoke.yaml` finishes in under a minute on CPU and writes a complete
+  manifest.
+- A second identical run reports a cache hit for every stage; `--force` recomputes.
+- A stage that raises leaves no output directory, sets status `failed` in the manifest and exits
+  non-zero; `runs/latest` does not move.
+- An invalid config (an unknown key, a wrong type) fails before any stage starts.
+- Same seed gives an identical manifest except for timing; a dirty tree sets `provisional`.
+
+### Phase 2: Raw data layer (ingest, schema, store, gaps)
+**Goal.** An immutable, verified daily raw store and a gap mask. This closes D7 and the gap part of
+D3, and covers N10 and N17.
+**Depends on.** Phase 1. The user's lakeapi access for the real download.
+**Moves.** `git mv I_lakeapi.ipynb` content into `hft/data/ingest.py`. `data_quality_check.ipynb`'s
+checks go into the quality gate and `hft ingest --report`; the notebook is deleted.
+
+| Item | Action |
+|---|---|
+| `hft/data/ingest.py` | Per `data-download.md`: one request per UTC day, resumable, atomic, deduplicated, sorted, lossless (20 levels, Float64), zstd, retries with backoff, small thread pool, cache directory controlled, quality gate, manifest row per day |
+| `hft/data/schema.py` | Required columns; `received_time` as UTC ns |
+| `hft/data/store.py` | Day iteration, `scan_book(start, end, depth)` (lazy), as-of lookup of bid/ask at a time |
+| `hft/data/gaps.py` | Per-day boolean gap mask from `data.gap_threshold` |
+| CLI | `hft ingest [--dry-run] [--verify] [--report]` |
+
+**Steps before writing code.**
+1. Read the installed lakeapi signature and cache control (`data-download.md` §"Before writing code").
+2. Develop against `use_sample_data`.
+3. On the first real day, print the actual schema and timezone and update `data-contract.md`. This
+   resolves the open items in `discovery-report.md` §5.
+
+**Risks.**
+- The lakeapi API may differ from the old notebook.
+- Payload limits.
+- Disk use. Rough estimate from the observed ~6.3 rows/s and 80 Float64 columns: ~360 MB/day
+  uncompressed. The compressed size is unknown until `--dry-run` measures the first day.
+- Whether lakeapi's `end` is inclusive is unknown. The fix is the "drop rows outside the day" rule
+  plus deduplication.
+
+**Acceptance.** These are the acceptance tests for D7 plus the `data-download.md` checklist:
+- Two overlapping synthetic chunks produce day files with no duplicates.
+- Re-running is a no-op that exits 0.
+- A kill mid-day leaves nothing that passes `--verify`.
+- No `.lake_cache` growth.
+- A synthetic day with a 30 s hole gives exactly one gap at the right position.
+- A crossed book or a missing column fails the day and records it in the manifest.
+- No network in tests.
+- **User action:** run the bulk download, including warm-up days, for the agreed date range
+  (decision 7).
+
+### Phase 3: Causal features
+**Goal.** Look-ahead-free normalised features in a per-day float32 cache. This closes D1, D15 and
+D18.
+**Depends on.** Phase 2 (store, gaps); decisions 8 (layout) and 7 (k, depth).
+**Moves.** `git mv II_preprocessing_normalize_data.py hft/features/normalize.py`, then rewrite.
+
+| Item | Action |
+|---|---|
+| Per-day sufficient statistics | count, sum and sum of squares per column, cached per day |
+| `stats_for(D)` | Merges days D−k…D−1 only; raises for warm-up days |
+| Feature writer | `features/<hash>/date=D/{X.npy float32, ts.npy int64, mid.npy float64 raw, meta.json}`; column order from config and asserted |
+| Stage | `features`, with a cache key per feature config and input day hashes |
+
+**Risks.**
+- Sizes with zero variance in a window. Define the rule (for example a floor on σ) as config.
+- Feature cache size: ~87 MB/day at depth 10 (40 × 4 bytes × ~545k rows). A size check runs before
+  building (`data-contract.md`).
+
+**Acceptance.** These are the acceptance tests for D1:
+- Multiplying the prices of day 6 onward by 10 leaves the features of days ≤ 5 bit-identical.
+- The statistics equal a direct computation over D−k…D−1.
+- A warm-up day yields nothing or raises.
+- `mid.npy` is float64 and equals raw `(bid_0 + ask_0)/2` exactly.
+- Column order matches the configured layout.
+- No `float16` anywhere.
+- The validity-reviewer agent signs off.
+
+### Phase 4: Labels and threshold evidence
+**Goal.** Correct labels from raw prices, and the evidence for the user to set the threshold. This
+closes D2 and D5.
+**Depends on.** Phase 3 (mid and ts in the cache), the phase-5 split definition for "train days only"
+(see the note below), and decision 7 (horizon).
+
+**Note on ordering.** The evidence must come from train days only, so the split date ranges and the
+`Split` enum from phase 5 are needed here. Pull `datasets/splits.py` (date ranges plus the test guard
+only, no windows) forward into this phase rather than reorder the phases.
+
+| Item | Action |
+|---|---|
+| `hft/labels/forward.py` | The future mid is that of the first snapshot with `received_time ≥ ts + horizon`, within the same day. Invalid (−1) if past the end of the day or across a gap. Classes by threshold. |
+| `hft/labels/evidence.py` | On train days: distribution of \|r\| at the horizon, class balance for candidate thresholds, median spread in return units. Written as JSON plus a small table in the stage's artifacts. |
+| Stage | `labels`, with a cache separate from features |
+| `datasets/splits.py` (minimal) | Date ranges from config; `days(split, allow_test=False)` |
+
+**Gate.**
+- The user reviews the evidence and sets `labels.threshold` and `labels.horizon`.
+- No result-producing training starts before this.
+- The old α = 0.002 moves to config unchanged (rule 5), with a comment that it was only ever applied
+  to z-scores.
+
+**Risks.** If any reasonable threshold makes FLAT dominant, the task framing (three-class, this
+horizon) may need to change. That is a research decision, surfaced here and not made in code.
+**Acceptance.** These are the acceptance tests for D2:
+- Labels are identical for two feature caches with different normalisation.
+- A hand-built path gives the right class just above and just below the threshold.
+- Perturbing prices after `t + horizon` does not change label `t`.
+- A horizon past the end of the day or across a gap gives −1.
+- The evidence run asserts that it read no val or test day.
+- The validity-reviewer agent signs off.
+
+### Phase 5: Windowed datasets, splits and embargo
+**Goal.** The only way models see data. This closes D3 (window part) and D4, and covers N12.
+**Depends on.** Phases 3 and 4.
+**Moves.** `git mv gpu_loaders.py hft/datasets/windows.py`, then rewrite.
+
+| Item | Action |
+|---|---|
+| `WindowDataset` | Index of valid end positions `j` per day: the window has no gap, `y[j] ≠ −1`, stride on the index. `__getitem__` returns `(X[j−W+1:j+1], y[j], ts[j])` from memmap; never copies the whole array; never moves it to the device whole. |
+| Embargo | Config validation rejects an embargo shorter than window + horizon + stride in time. Samples whose window or horizon touches the embargo are excluded. |
+| Test guard | `windows(Split.TEST)` raises without `allow_test` |
+| Train sampling | Shuffle inside train only, seeded; val and test sequential |
+
+**Risks.** Random access across many memmapped days can be slow on first touch. Measure before
+optimising (a per-epoch day-shuffle is the simple fallback).
+**Acceptance.** These are the acceptance tests for D3 and D4:
+- No window covers a synthetic 30 s hole.
+- Every window has strictly increasing timestamps.
+- Dataset length equals an independent count from the mask.
+- No train timestamp (window or horizon) falls in or after the embargo.
+- A test asserts that `allow_test=True` appears only in the `eval --final` path.
+- The validity-reviewer agent signs off.
+
+### Phase 6: Models and baselines
+**Goal.** A replaceable `Forecaster` interface, the four baselines and a device-agnostic DeepLOB.
+This closes D8 and the model part of D10.
+**Depends on.** Phase 1. It can run **in parallel with phases 2–5**, because it only needs tensor
+shapes and the `DataSpec` declaration; use synthetic tensors.
+**Moves.** `git mv deeplob_optimized.py hft/models/deeplob.py`. File discovery is deleted, along with
+the import-time prints and `time` calls.
+
+| Item | Action |
+|---|---|
+| `models/base.py` | `Forecaster` protocol (`fit`, `predict_proba`, `data_spec`, `save`/`load` carrying spec and config); `DataSpec` |
+| `models/baselines.py` | majority, stratified (seeded), persistence, imbalance_l1 (cut-offs tuned on val), per `evaluation-protocol.md` |
+| `models/deeplob.py` | Architecture as at `490027e`: Inception ratio `(0.2, 0.4, 0.3, 0.1)` moved to config unchanged (rule 5; the README value differs); LSTM dropout per decision 9; corrected shape comments; float32 |
+
+**Risks.**
+- MPS support and speed for LSTM and Conv2d at this size are untested. CPU fallback through
+  `get_device`.
+- The input layout change (decision 8) means the old checkpoints cannot be loaded. That is accepted;
+  they are not used.
+
+**Acceptance.** These are the acceptance tests for D8:
+- Importing every `hft` module prints nothing.
+- The forbidden-pattern grep test passes.
+- A forward pass on CPU, with the batch shape from the smoke config, returns `[batch, 3]`.
+- Each baseline passes a hand-checkable case.
+- A model saved and loaded round-trips with its `DataSpec`.
+
+### Phase 7: Training and evaluation
+**Goal.** Reproducible training with model selection on val, and an evaluation that reports the
+protocol's metric set with baselines and correctly timestamped predictions. This closes D10 (seeds),
+D13, D14 and D16.
+**Depends on.** Phases 5 and 6.
+**Moves.** `git mv III_single_model_parallelism.py hft/train/loop.py` and
+`git mv IV_validation.py hft/eval/run.py`, then rewrite.
+
+Training and evaluation are one phase because early stopping needs the val metrics. Writing the
+metrics twice is what produced the duplicated sklearn and GPU code in the old repo.
+
+| Item | Action |
+|---|---|
+| `train/` | AdamW (`lr`, `weight_decay` from config: old values 1e-3 and 1e-4 unchanged); plain float32 batches (decision 10); early stopping on the val metric from config; per-epoch train/val metrics to `metrics.json`; checkpoint every epoch plus the best; `--resume` |
+| `eval/predictions.py` | `Predictions` with `ts` (decision time = timestamp of the window's last row), `y_true`, `y_pred`, `proba`; saved as Parquet, sorted by `ts` |
+| `eval/metrics.py` | Class distribution, confusion matrix, per-class P/R/F1, macro F1, directional F1, MCC, log-loss; per day, then mean ± std across days; baselines in the same table |
+| `eval --final` | The only `allow_test=True` call; appends to `docs/test-log.md` |
+| Config binding | Eval loads the training run's `DataSpec` and label config; a mismatch raises |
+
+**Risks.** Wall-clock time on a laptop is unknown. Measure throughput on one real day before choosing
+the epoch budget. Resume is equivalent, not bit-identical (accepted shortfall O5).
+**Acceptance.**
+- Two smoke runs with the same seed on CPU give identical val metrics, and a different seed changes
+  them. This is the acceptance test for D10.
+- Prediction count equals dataset length.
+- Every `ts` exists in the source day.
+- Each prediction's `ts` equals the timestamp of its window's last row.
+- **Saved predictions are identical under two different train-shuffle seeds for the same model and
+  under shuffled batch order.** This is the acceptance test for D13/D14, and the direct test against
+  N1.
+- Eval refuses a label config different from the model's.
+- An improvement at epoch 3 records epoch 3's metrics (N7 guard).
+- The validity-reviewer agent signs off.
+
+### Phase 8: Backtest
+**Goal.** An economically meaningful backtest of a prediction stream. This closes D6.
+**Depends on.** Phase 2 (raw store, as-of lookup) and the `Predictions` type from phase 7. Its logic
+can be built and tested on synthetic predictions as soon as `Predictions` exists.
+**Moves.** `git mv trading_strategy.py hft/backtest/strategy.py`, then rewrite.
+
+| Item | Action |
+|---|---|
+| Fills | A signal at `ts` fills at the first snapshot with `received_time ≥ ts + latency`. Buys at `ask_0`, sells at `bid_0`. Fee per side. Sizing from config. |
+| Strategy | Streak rule ported as one strategy with its parameter in config; no end-of-day close; an open position at the end of the period is closed at the executable price |
+| Metrics | Gross and net P&L (compounded, and labelled as such), number of trades, turnover, average holding time, win/loss/zero-move counts, max drawdown, Sharpe on daily net returns annualised on calendar days, buy-and-hold over the same period |
+| Validation | Config rejects zero fee or zero latency unless `frictionless_diagnostic: true`, which marks the run `provisional` |
+
+**Risks.** Fee and latency values strongly drive the result and belong to the user (decision 11).
+**Acceptance.** These are the acceptance tests for D6:
+- An alternating strategy on a flat path loses about `n_trades × (spread + 2 × fee)`.
+- With latency > 0, no fill uses a price from tick `j`.
+- Buys fill at the ask and sells at the bid on a hand-built book.
+- Gross and net differ when fees are non-zero.
+- A strategy fed permuted predictions has a return distribution centred near the cost line. This is
+  a sanity check against N1-type artifacts.
+- The validity-reviewer agent signs off.
+
+### Phase 9: Reports and visualisation
+**Goal.** Figures and an HTML report built only from run artifacts. This closes D11 (plot part) and
+covers N14.
+**Depends on.** Phases 7 and 8.
+**Moves.** `git mv V_trading_strategy_visualization.py hft/viz/backtest.py` and
+`git mv model_sentiment_visualization.py hft/viz/predictions.py`, then rewrite.
+`validation_and_strategy.ipynb` is replaced by one output-free viewer notebook over a run directory.
+
+| Item | Action |
+|---|---|
+| Downsampling | Point limit per trace from config (min/max per bucket, so price extremes survive) |
+| `hft report --run <id>` | Writes the report into the run's `artifacts/`. Its header shows `provisional` reasons, baselines and class distribution (T6, T7). |
+
+**Acceptance.**
+- A figure from a 1M-point synthetic series stays within the point limit.
+- The report is regenerated from artifacts with no recomputation (R10).
+- The smoke run produces a report end to end.
+
+### Phase 10: Documentation
+**Goal.** README and `docs/` describe the new layout. This closes D12.
+**Depends on.** Phase 9.
+**Acceptance.**
+- A fresh clone reaches a green smoke run following only the README.
+- `README/*.md` architecture notes are checked against the code, or deleted.
+- No old metric appears anywhere as a reference value.
+
+### 4.12 Definition of done, every phase
+
+- The plan for the phase is approved (`/plan`), on its own branch.
+- The acceptance tests above are written first, seen failing, then passing.
+- `./scripts/check` is green and the smoke run is green.
+- `src/` has no pandas, cuDF or CUDA references and no parameter values in code.
+- For phases 3, 4, 5, 7 and 8, the validity-reviewer agent has reviewed the change.
+- The status table in `known-defects.md` is updated; new findings are recorded as `open` and not
+  fixed in passing.
+- The commit uses `refactor(<scope>): …` or `fix(<scope>): …`, and moved literals are named in the
+  message.
+
+---
+
+## 5. Dependencies and critical path
+
+```
+P0 → P1 ─┬─→ P2 → P3 → P4* → P5 ─┬─→ P7 → P8 → P9 → P10
+         └─→ P6 ──────────────────┘      ↑
+                                        P8 logic can start once Predictions exists
+* P4 includes the minimal splits module from P5; the threshold gate (user) blocks result-producing P7 runs
+```
+
+**Critical path:** P0 → P1 → P2 → **user's bulk download** → P3 → P4 → **user sets the threshold** →
+P5 → P7 → P8 → P9.
+
+- The two user actions are the likely bottlenecks.
+- P2 can be finished and tested on synthetic and sample data before the download completes.
+- P3 to P5 can also be developed on synthetic data while the download runs.
+
+---
+
+## 6. Decisions needed
+
+Recommendations are marked. Values are never chosen in code (`.claude/rules/config.md`).
+
+| # | Decision | Options and consequences |
+|---|---|---|
+| 1 | Adopt this plan in place of `refactor-plan.md`'s phase table | **Decided 2026-12-05: yes.** |
+| 2 | Old checkpoints and HTML reports | **Decided 2026-12-05:** `obsolete/` is renamed `legacy/`. The old `models/`, `results/` and stray output move into it locally and are ignored by git. |
+| 3 | README now | **Decided 2026-12-05:** short README in phase 0 saying the published metrics are invalid. |
+| 4 | Forensic check of the old trading result | A permutation test on the existing March predictions file, outside the refactor, to quantify N1 for the thesis text. Cheap if the file is available locally; needs the user's data. **Optional; the user decides whether the thesis needs it.** |
+| 5 | MLflow | **Defer (recommended);** `hft runs diff` covers comparison. Or adopt it in P7 as an addition to the run record. |
+| 6 | Windows inside one UTC day | **Yes (recommended):** about 0.04 % sample loss, much simpler. Or cross midnight as `data-contract.md` allows, at the cost of cross-day stitching logic. |
+| 7 | Data and label values | Python version; date range and split dates; warm-up `k` (old value 5 days); gap threshold; horizon duration (the old 100 ticks is ~15 s on average but is not a duration); window ticks (old 100); depth (old 10); stride (old 5); embargo. The threshold is set after the P4 evidence. |
+| 8 | DeepLOB input layout (N13) | **Per level `[ask_p, ask_s, bid_p, bid_s]`, as the original DeepLOB paper and its 1×2 stride-2 convolutions assume (recommended).** Or keep the current all-bids-then-all-asks block, which pairs adjacent same-side levels in the second convolution. |
+| 9 | LSTM dropout | None (the current effective behaviour), or real dropout on the LSTM output with a value from config. |
+| 10 | Batch size | **Batch 1,024, mean loss, no accumulation, lr 1e-3 (recommended).** This is what effectively ran: AdamW's update barely changes when the loss is summed rather than averaged. Or another value, chosen by the user. |
+| 11 | Backtest values | Fee per side, latency, position sizing, streak length. The config refuses zeros unless the run is marked a diagnostic. |
+| 12 | `trades` table | Defer until a model needs traded volume (existing DECISION). |
+
+---
+
+## 7. Cross-cutting risks
+
+| Risk | Effect | Mitigation |
+|---|---|---|
+| Corrected labels show little or no edge over baselines | The thesis result changes | Expected under refactor rule 2. The baselines and per-day spread make a null result reportable rather than a failure. |
+| Thesis deadline versus a 10-phase plan | Pressure to skip ahead to training | The ordering guarantees that the first trained number is valid. If time is short, P9 and P10 shrink; P3–P5 and P7's alignment tests do not. |
+| Laptop training throughput | Long runs, interruptions | Measure on one real day in P7 before choosing budgets; checkpoint and resume; `caffeinate` in the documented command |
+| Scope creep in the runner | Weeks spent on infrastructure | Ordered list, three JSON files, no plugin system; anything more needs a named requirement |
+| Real data contradicts assumptions (schema, timezone, duplicate rate) | Rework in P2/P3 | Inspect the first real day before P3 starts; update `data-contract.md` from observation |
+| History still holds 66 MB of artifacts | Slow clones | Accept, or the user explicitly asks for a history rewrite (never done unasked) |
