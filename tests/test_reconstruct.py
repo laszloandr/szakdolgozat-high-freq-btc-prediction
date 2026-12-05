@@ -156,3 +156,35 @@ def test_clock_can_be_cts():
 def test_malformed_line_raises_with_its_content():
     with pytest.raises(ReconstructError, match="line"):
         parse_message(b'{"type": "delta"}\n')
+
+
+def test_service_restart_snapshot_resets_without_a_mismatch():
+    """Observed 2026-12-03: after a ~3 s outage a snapshot with u=1 arrives; the market moved."""
+    msgs = [
+        snap(600, 10, BIDS10, ASKS10),
+        delta(800, 11, [("100.5", "9")]),
+        snap(3900, 1, [("90", "1"), ("89", "1")], [("91", "1"), ("92", "1")]),
+        delta(4000, 2, [("90", "2")]),
+    ]
+    rows, s = replay(msgs)
+    assert all(r.valid for r in rows)
+    assert s["checks"]["snapshot_mismatch"]["count"] == 0
+    assert s["snapshots"]["restart"]["count"] == 1
+    assert s["snapshots"]["restart"]["examples"][0]["line"] == 3
+    assert s["violations"] == {}
+    assert s["checks"]["gap"]["count"] == 1
+
+
+def test_resync_snapshot_with_another_update_id_is_recorded_not_compared():
+    msgs = [snap(600, 10, BIDS10, ASKS10), snap(800, 500, [("50", "1")], [("60", "1")])]
+    _, s = replay(msgs)
+    assert s["checks"]["snapshot_mismatch"]["count"] == 0
+    assert s["snapshots"]["resync"]["count"] == 1
+    assert s["snapshots"]["opening"]["count"] == 1
+
+
+def test_restating_snapshot_is_compared_mid_day_too():
+    msgs = [snap(600, 10, BIDS10, ASKS10), delta(800, 11), snap(800, 11, BIDS10, ASKS10[1:])]
+    _, s = replay(msgs)
+    assert s["snapshots"]["restatement"]["count"] == 1
+    assert s["checks"]["snapshot_mismatch"]["count"] == 1

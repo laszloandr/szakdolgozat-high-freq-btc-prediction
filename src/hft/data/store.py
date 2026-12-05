@@ -50,7 +50,8 @@ class Store:
         """The only names a raw file of `day` may have: zipped first, then unzipped."""
         c = self.cfg
         return tuple(
-            c.raw_dir / bybit.raw_name(day, c.symbol, c.source_depth, zipped=z) for z in (True, False)
+            c.raw_dir / bybit.raw_name(day, c.symbol, c.source_depth, zipped=z)
+            for z in (True, False)
         )
 
     def find_raw(self, day: date) -> Path | None:

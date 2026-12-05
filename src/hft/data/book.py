@@ -39,7 +39,7 @@ def parse_fixed(text: str) -> int:
 
 
 def to_float(value: int) -> float:
-    """Fixed-point integer -> float64. Correctly rounded, so equal to float() of the source string."""
+    """Fixed-point integer -> float64, correctly rounded: equal to float() of the source string."""
     return value / _SCALE
 
 
@@ -98,7 +98,7 @@ class OrderBook:
         return Applied(deleted_missing=missing, nonpositive=bad)
 
     def top(self, n: int) -> tuple[list[int], list[int], list[int], list[int]]:
-        """(bid prices, bid sizes, ask prices, ask sizes); fewer than n entries if the side is thin."""
+        """(bid prices, bid sizes, ask prices, ask sizes); fewer than n if the side is thin."""
         bid_prices = self._bids.keys[: -n - 1 : -1]
         ask_prices = self._asks.keys[:n]
         return (

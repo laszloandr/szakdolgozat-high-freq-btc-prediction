@@ -41,7 +41,7 @@ def file_digest(path: Path) -> tuple[int, str]:
 
 @contextmanager
 def open_lines(path: Path) -> Iterator[io.BufferedIOBase]:
-    """Yield the raw file's lines as bytes. A `.zip` must hold exactly the expected `.data` member."""
+    """Yield the raw file's lines as bytes. A `.zip` must hold exactly the expected member."""
     if path.suffix == ".zip":
         with zipfile.ZipFile(path) as archive:
             names = archive.namelist()

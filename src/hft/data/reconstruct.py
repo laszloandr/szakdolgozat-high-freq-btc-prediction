@@ -10,10 +10,17 @@ Continuity rules, observed on the archive and consistent with Bybit's v5 documen
 (bybit-format-notes.md): each delta's `u` is the previous message's `u` + 1, `seq` strictly
 increases over deltas, and a snapshot replaces the book whatever its `u`.
 
+Snapshots are classified by their `u` relative to the previous message:
+- `opening`: the first message of the file;
+- `restatement`: the same `u` as the previous message, so it must equal the local book. This is
+  checked (`snapshot_mismatch`). The archive's closing snapshot just after midnight is one, which
+  makes it an end-to-end check of the whole day's reconstruction;
+- `restart`: `u = 1`, Bybit's service restart (observed after ~3 s outages). The market moved
+  during the outage, so the book is replaced without comparison;
+- `resync`: any other `u`; replaced without comparison and recorded.
+
 Day boundary. Rows are emitted only for messages whose clock lies in [00:00, 24:00) UTC of the day.
-Messages outside it are applied (they keep the book right) but not emitted. A snapshot arriving on
-a known-good book is compared with it; the archive's closing snapshot just after midnight makes
-this an end-to-end check of the whole day's reconstruction.
+Messages outside it are applied (they keep the book right) but not emitted.
 """
 
 import json
@@ -24,6 +31,7 @@ from typing import Any, Literal
 from hft.data.book import Level, OrderBook, to_float
 
 CHECKS = ("crossed_book", "thin_side", "nonpositive", "gap", "delete_missing", "snapshot_mismatch")
+SNAPSHOT_KINDS = ("opening", "restatement", "restart", "resync")
 _EXAMPLES = 20  # examples kept per check or violation kind
 _DAY_MS = 86_400_000
 
@@ -106,6 +114,7 @@ class DayReconstructor:
         self.last: int | None = None
         self.checks = {name: _Counter() for name in CHECKS}
         self.violations: dict[str, _Counter] = {}
+        self.snapshots = {kind: _Counter() for kind in SNAPSHOT_KINDS}
         self.closing = {"seen": False, "matches": None}
 
     def _violation(self, kind: str, msg: Message, **detail: Any) -> None:
@@ -126,12 +135,18 @@ class DayReconstructor:
 
         t = msg.ts if self.clock == "ts" else msg.cts
         if msg.kind == "snapshot":
-            if self._has_book and self._book_ok:
+            if prev["u"] is None:
+                kind = "opening"
+            elif msg.u == prev["u"]:
+                kind = "restatement"
+            else:
+                kind = "restart" if msg.u == 1 else "resync"
+            self.snapshots[kind].add(line=self._line, ts=msg.ts, u=msg.u, previous_u=prev["u"])
+            matches = None
+            if kind == "restatement" and self._has_book and self._book_ok:
                 matches = self.book.same_as(msg.bids, msg.asks)
                 if not matches:
                     self.checks["snapshot_mismatch"].add(line=self._line, ts=msg.ts)
-            else:
-                matches = None
             if t >= self.end:
                 self.closing = {"seen": True, "matches": matches}
             applied = self.book.reset(msg.bids, msg.asks)
@@ -198,6 +213,7 @@ class DayReconstructor:
             "last_ts": self.last,
             "violations": {k: v.as_dict() for k, v in self.violations.items()},
             "checks": {k: v.as_dict() for k, v in self.checks.items()},
+            "snapshots": {k: v.as_dict() for k, v in self.snapshots.items()},
             "closing_snapshot": dict(self.closing),
         }
 
