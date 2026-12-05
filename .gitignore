@@ -43,3 +43,7 @@ legacy/stray-output/
 
 # Smoke-run output (configs/smoke.yaml)
 .smoke/
+
+# Local secrets (lakeapi / AWS credentials); never committed
+.env
+.env.*
