@@ -156,6 +156,7 @@ framework.
 - **The hooks are inert.** `scripts/check` and `scripts/format` do not exist, and
   `DS_IMMUTABLE_PATHS` is unset. Requirement D5 (fast feedback) is not yet met.
 - **`docs/test-log.md`**, which `evaluation-protocol.md` uses for final test runs, does not exist.
+  Still open: it is created in phase 7 together with `eval --final`, its only writer.
 
 ---
 
@@ -386,6 +387,8 @@ D18.
 
 | Item | Action |
 |---|---|
+| `hft/data/gaps.py` | Per-day mask of positions where a window or horizon may not reach: step over the gap threshold, `segment` boundary, row with `valid = false` |
+| Real-data check (`slow` test) | Opens one stored day under `run.data_root` (skipped if absent): schema, `ts` non-decreasing, `valid`, `segment` non-decreasing from 0, gap mask agrees with the manifest's gap count |
 | Per-day sufficient statistics | count, sum and sum of squares per column, cached per day |
 | `stats_for(D)` | Merges days D−k…D−1 only; raises for warm-up days |
 | Feature writer | `features/<hash>/date=D/{X.npy float32, ts.npy int64, mid.npy float64 raw, meta.json}`; column order from config and asserted |
@@ -505,7 +508,7 @@ metrics twice is what produced the duplicated sklearn and GPU code in the old re
 | `train/` | AdamW (`lr`, `weight_decay` from config: old values 1e-3 and 1e-4 unchanged); plain float32 batches (decision 10); early stopping on the val metric from config; per-epoch train/val metrics to `metrics.json`; checkpoint every epoch plus the best; `--resume` |
 | `eval/predictions.py` | `Predictions` with `ts` (decision time = timestamp of the window's last row), `y_true`, `y_pred`, `proba`; saved as Parquet, sorted by `ts` |
 | `eval/metrics.py` | Class distribution, confusion matrix, per-class P/R/F1, macro F1, directional F1, MCC, log-loss; per day, then mean ± std across days; baselines in the same table |
-| `eval --final` | The only `allow_test=True` call; appends to `docs/test-log.md` |
+| `eval --final` | The only `allow_test=True` call; appends to `docs/test-log.md`, which this phase creates (header only) |
 | Config binding | Eval loads the training run's `DataSpec` and label config; a mismatch raises |
 
 **Risks.** Wall-clock time on a laptop is unknown. Measure throughput on one real day before choosing
