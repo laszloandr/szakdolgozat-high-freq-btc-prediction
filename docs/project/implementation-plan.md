@@ -4,7 +4,7 @@ Status:
 - Approved on 2026-12-05.
 - Decisions 1–3 taken, plus the Python version from decision 7 (§6).
 - Phase 0 done (PR #1).
-- Phase 1 on branch `refactor/phase-1` (not merged yet).
+- Phase 1 done (PR #2).
 - Phase 2 on branch `refactor/phase-2-bybit`: the source changed from lakeapi (Binance) to Bybit's
   archive; ingest built and tested; the full-period run is the user's.
 
@@ -347,10 +347,22 @@ seven sample days).
 clock; gap threshold 2 s; data root `~/hft-data`; raw directory `~/data/lob-raw`; stop below
 100 GB free disk; period 2025-05-01 → 2026-12-04; 10 levels per side.
 
+**Assumptions from the old Binance data that remain** (not fixed in phase 2; owned by the phase
+that replaces the code):
+- The root scripts and notebooks (`gpu_loaders.py`, `deeplob_optimized.py`,
+  `II_preprocessing_normalize_data.py`, `IV_validation.py`, `trading_strategy.py`,
+  `V_trading_strategy_visualization.py`, `model_sentiment_visualization.py`,
+  `validation_and_strategy.ipynb`) read `received_time`/`origin_time`, 20 levels and the 15-day
+  lakeapi file names. They are not run again; phases 3–9 replace them (`file-map.md`).
+- `README/*.md` (old thesis notes) describe lakeapi and Binance. Phase 10.
+- Decision 7's old values (window 100 ticks, horizon ≈ 100 ticks, stride 5) assume Binance's
+  ~6.3 rows/s. Phases 3–5, after decision 13.
+
 **Risks.**
 - Deleting raw files makes the 10-level, one-row-per-message choice final; re-converting needs a new
   download (39 GB).
-- The cadence changes within the period (200 ms → 100 ms), so tick counts are not durations.
+- The push grid changes within the period (200 ms → 100 ms) and quiet intervals produce no row, so
+  tick counts are not durations (decision 13).
 - Bybit's archive can change or disappear; each day's sha256 and etag are recorded.
 
 **Acceptance.**
@@ -604,6 +616,7 @@ Recommendations are marked. Values are never chosen in code (`.claude/rules/conf
 | 10 | Batch size | **Batch 1,024, mean loss, no accumulation, lr 1e-3 (recommended).** This is what effectively ran: AdamW's update barely changes when the loss is summed rather than averaged. Or another value, chosen by the user. |
 | 11 | Backtest values | Fee per side, latency, position sizing, streak length. The config refuses zeros unless the run is marked a diagnostic. |
 | 12 | Trades source | Defer until a model needs traded volume. The order book archive has no trades; a second source would be needed. |
+| 13 | Time base for features and labels (phase 3) | The push grid is 200 ms until 2026-03/08 and 100 ms after, with quiet intervals skipped. **Resample every day to one fixed grid of 200 ms or coarser, taking the book as of the end of each interval (recommended):** the 100 ms data contains every 200 ms state, so the whole period becomes homogeneous and a window of N steps is always N × grid. Or keep per-message rows and define windows and horizons in time only. Or restrict the period to one side of the switch. |
 
 ---
 

@@ -100,8 +100,11 @@ A full scan with `json` + `Decimal`-keyed dicts, streaming from the zip, ran in 
 - **Day boundaries.** The closing snapshot of day D equals the opening snapshot of day D+1: the same
   `ts`, `u` and book (checked for 12-02 → 12-03 and 12-03 → 12-04). 2026-12-03 opens at
   00:00:02.208, so day D's file can run up to about 2 s past midnight.
-- **Cadence.** 200 ms on 2025-05-01, 2025-09-15 and 2026-03-15 (about 430,000 messages); 100 ms on
-  2026-12-02 → 12-04 (about 860,000). 2026-08-15 has 533,000 messages and a gap warning.
+- **Cadence.** Messages sit on a push grid of 200 ms (2025-05-01, 2025-09-15, 2026-03-15: 99 % of
+  steps are 200 ms) or 100 ms (2026-08-15, 2026-12-02 → 12-04). A grid interval without a book change
+  produces no message: on the quiet 2026-08-15 only 73 % of steps are 100 ms and the day has 533,000
+  messages instead of 864,000. The switch from 200 ms to 100 ms lies between 2026-03-15 and
+  2026-08-15; the per-day message counts of the full run will date it.
 - **Availability and size.** A HEAD request on every day from 2025-05-01 to 2026-12-04 returned 200
   for all 583 days; together 39.3 GB, 18–171 MB per day, mean 67 MB.
 - **No other anomaly** on these seven days: no crossed book, thin side, non-positive value, deletion

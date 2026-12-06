@@ -51,9 +51,11 @@ has been applied to the full 200-level book. Rows are sorted by time.
   samples. The messages between midnight and that snapshot exist only in the previous day's archive
   file and are not emitted anywhere.
 
-Sampling is **irregular and changes over the period**: one message every 200 ms (2025-05 to at least
-2026-03) and every 100 ms (2026-12) on the samples; about 430,000 to 860,000 rows per day. A fixed
-number of rows is not a fixed amount of time.
+Sampling is **irregular and changes over the period**. Bybit pushes on a 200 ms grid until some day
+between 2026-03-15 and 2026-08-15 and on a 100 ms grid after it, and skips grid intervals without a
+book change; days have about 430,000 to 860,000 rows. A fixed number of rows is therefore not a fixed
+amount of time, and not the same amount of time in different parts of the period. Consumers work on
+durations, or on a fixed time grid derived from these rows (decision 13 in `implementation-plan.md`).
 
 ## Gaps
 
