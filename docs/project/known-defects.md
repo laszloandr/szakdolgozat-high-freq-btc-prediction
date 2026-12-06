@@ -14,11 +14,11 @@ and this list had missed. The Phase column refers to `implementation-plan.md` §
 |---|---|---|---|---|
 | D1 | Normalisation looks ahead | critical | 3 | open |
 | D2 | Labels computed from z-scored prices | critical | 4 | open |
-| D3 | Windows and horizons ignore gaps and irregular sampling | high | 2, 5 | open |
+| D3 | Windows and horizons ignore gaps and irregular sampling | high | 2, 5 | in progress (phase 2: per-day gap counts, a `segment` column and a `valid` flag in the ingest; the mask and windows in phases 3 and 5) |
 | D4 | No embargo; validation doubles as test | high | 5, 7 | open |
 | D5 | Label threshold was only ever applied to z-scores | high | 4 | open |
 | D6 | Backtest ignores costs, spread, latency | high | 8 | open |
-| D7 | Raw files overlap; `origin_time` unreliable | medium | 2 | open |
+| D7 | Raw files overlap; `origin_time` unreliable | medium | 2 | superseded (the lakeapi/Binance source is gone; the Bybit ingest writes one file per day with `ts` as the clock and sequence checks) |
 | D8 | Import-time CUDA side effects and CUDA-only code paths | blocker on macOS | 1, 6 | in progress (phase 1: `hft.device`, import-silence and forbidden-pattern tests; DeepLOB forward pass in phase 6) |
 | D9 | Duplicated and dead code, hard-coded paths | medium | 0, 1 | in progress (phase 0: duplicate and nested directory removed; phase 1: all paths from `run.data_root`, acceptance test in `tests/test_hygiene.py`; the old root scripts keep their paths until they are moved) |
 | D10 | No config, no seeds, no tests; docs and code disagree | medium | 1, 6, 7 | in progress (phase 1: validated config, `set_seed`, tests; reproducibility acceptance test in phase 7) |
@@ -78,11 +78,15 @@ enumerates every position with no timestamp check. Timestamps are not loaded at 
 irregular (0.04–6 s between snapshots, gaps over 10 s observed), so a window or horizon counted in ticks
 covers a variable amount of time and can span a hole or a file boundary.
 
-**Required behaviour.** Gap mask from `hft.data.gaps`; windows and horizons spanning a gap are
-invalid; horizon expressed as a duration. See `data-contract.md`.
+**Required behaviour.** Gap mask from `hft.data.gaps`. A window or horizon that spans a gap, crosses a
+`segment` boundary, or touches a row with `valid = false` is invalid. The horizon is a duration. See
+`data-contract.md`. On the Bybit data the issue persists: 200/100 ms push grid, quiet intervals
+skipped, 218 gaps over 2 s, and 29 days with several segments over the full period.
 
 **Acceptance tests.**
 - Synthetic day with a 30 s hole: no dataset sample has a window or horizon covering the hole.
+- Synthetic day with two segments: no window or horizon crosses the boundary; rows with
+  `valid = false` are never inside a window or horizon.
 - Every returned window has strictly increasing timestamps and no step above the configured gap
   threshold.
 - Dataset length equals the count computed independently from the mask.
@@ -143,8 +147,10 @@ compared with a compounded buy-and-hold. Zero-profit trades count as losses (lin
 so boundary days can appear twice. The quality notebook output shows `origin_time` starting at
 `1970-01-01`.
 
-**Required behaviour.** Daily partitions, dedup on write, `received_time` as the only clock,
-manifest counters for duplicates and epoch-zero `origin_time` (`data-download.md`).
+**Required behaviour.** Superseded on 2026-12-05: the lakeapi/Binance source was replaced by Bybit's
+archive, which is fetched one day per file. The Bybit ingest has `ts` as the only clock, checks the
+update-id and sequence continuity, and records per-day results in a manifest (`data-download.md`).
+The defect is kept here for the record of the old code.
 
 **Acceptance tests.** Ingesting two overlapping synthetic chunks yields day files with no duplicate
 rows; re-ingesting is a no-op; manifest counts match.

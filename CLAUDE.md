@@ -1,7 +1,8 @@
 # High-frequency BTC-USDT direction prediction
 
 Thesis project. It classifies the forward return of the BTC-USDT mid price (DOWN / FLAT / UP) from
-Binance limit-order-book snapshots. It compares a DeepLOB network against simple baselines and checks
+Bybit spot limit-order-book data (BTCUSDT; until 2026-12 the project used Binance data from lakeapi,
+which is gone and not comparable). It compares a DeepLOB network against simple baselines and checks
 the signal in a backtest that includes costs. A result is a set of metrics produced under
 `docs/project/evaluation-protocol.md`; nothing else counts.
 
@@ -25,8 +26,8 @@ This project follows the lightweight data science framework in `.claude/` (see `
 
 | Stage | Status | Notes |
 |---|---|---|
-| Ingestion | planned (phase 2) | `hft ingest`, one UTC day per request; the user runs bulk downloads |
-| Quality validation | planned (phase 2) | per-day quality gate and gap mask |
+| Ingestion | built (phase 2) | `hft ingest`: Bybit archive, per day download → convert → verify → cleanup; full period ingested 2026-12-06 (583 days, ADR 0001) |
+| Quality validation | built in ingest (phase 2); gap mask planned | per-day integrity checks (warn/fail) and sequence validity; `hft.data.gaps` still to come |
 | Transformation | planned (phases 3–4) | causal per-day normalisation; labels from raw mid |
 | Algorithm execution | planned (phases 6–7) | `Forecaster` interface, baselines, DeepLOB |
 | Evaluation | planned (phases 7–8) | metrics per day; cost-aware backtest |
@@ -35,7 +36,7 @@ This project follows the lightweight data science framework in `.claude/` (see `
 ## Toolchain
 
 These are chosen in `docs/project/`. Dependencies are added in the phase that first uses them
-(polars from phase 2, plotly from phase 9).
+(polars and pyarrow from phase 2, plotly from phase 9).
 
 | Concern | Choice | Reason |
 |---|---|---|
@@ -45,14 +46,14 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 | Data handling | polars (lazy scans) | stays within the memory budget one day at a time (M1); replaces pandas/cuDF |
 | Configuration | pydantic + YAML | the whole config is validated before any stage runs (R7) |
 | Modelling | PyTorch, float32 | the existing DeepLOB; MPS on Apple Silicon (M2) |
-| Storage of inputs and artifacts | Parquet (raw, zstd), `.npy` memmap caches, under `$HFT_DATA_ROOT` | immutable raw store; cheap per-day caches (`docs/project/data-contract.md`) |
+| Storage of inputs and artifacts | Parquet (zstd, written with pyarrow row groups), `.npy` memmap caches, under `run.data_root` | immutable per-day store written in bounded memory; cheap per-day caches (`docs/project/data-contract.md`) |
 | Testing | pytest; `slow` marker for real-data tests | the fast suite runs on synthetic data |
 | Formatting and linting | ruff | one tool for both |
 | Run tracking | plain run directories (`manifest.json`, `metrics.json`, `run.log`) | MLflow is deferred (decision 5) |
 
 ## Commands
 
-The pipeline has no real stages yet. They are added from phase 2 onward.
+The `hft run` pipeline has no real stages yet; they are added from phase 3 onward.
 
 | Task | Command |
 |---|---|
@@ -62,6 +63,9 @@ The pipeline has no real stages yet. They are added from phase 2 onward.
 | Run the whole pipeline | `uv run hft run --config configs/<name>.yaml` |
 | Run one step / a section | `uv run hft run --config … --from <stage> --to <stage>` |
 | List, show, compare runs | `uv run hft runs list`, `… runs show <id>`, `… runs diff <a> <b>` |
+| Ingest the order book (hours; the user runs it) | `uv run hft ingest run --config configs/bybit-spot-btcusdt.yaml` |
+| Ingest one component | `uv run hft ingest download\|convert\|verify --config … --date D`, `… cleanup [--date D] [--dry-run]` |
+| Per-day ingest status | `uv run hft ingest report --config …` |
 
 ## Locations
 
@@ -70,15 +74,18 @@ The pipeline has no real stages yet. They are added from phase 2 onward.
 | Code | `src/hft/` (runner in `src/hft/runner/`, stage list in `src/hft/pipeline.py`) |
 | Tests | `tests/` (shared helpers in `tests/helpers.py`) |
 | Configuration | `configs/` (`smoke.yaml`: no real data, `data_root: .smoke`) |
-| Input data (immutable) | `$HFT_DATA_ROOT/raw/`, outside the repo and outside cloud-synced folders |
-| Stored intermediate results | `$HFT_DATA_ROOT/features/`, `$HFT_DATA_ROOT/labels/` |
-| Runs | `$HFT_DATA_ROOT/runs/<run_id>/` |
+| Input data (immutable) | `<data_root>/lob/bybit-spot-BTCUSDT/` (`~/hft-data`), outside the repo and outside cloud-synced folders |
+| Raw archive files (transient) | `ingest.raw_dir` (`~/data/lob-raw`); deleted once their day is verified |
+| Stored intermediate results | `<data_root>/features/`, `<data_root>/labels/` |
+| Runs | `<data_root>/runs/<run_id>/` |
 | Notebooks | viewers over finished runs only, committed without outputs |
 | Old reference code and artifacts | `legacy/` (artifacts there are local only and ignored by git) |
 
 ## Project rules
 
-- `received_time` is the only clock; `origin_time` is informational (`docs/project/data-contract.md`).
+- `ts` (Bybit push time) is the only clock; `cts` is informational (`docs/project/data-contract.md`).
+- Rows with `valid = false` are never used as inputs or labels; a window or horizon never crosses a
+  `segment` boundary (Bybit service restart or resync).
 - Normalisation statistics for day D come only from days before D (D1).
 - Labels come from raw Float64 mid over a time horizon. They never come from features (D2, D15).
 - Windows and horizons never span a gap (D3).
@@ -91,7 +98,7 @@ The pipeline has no real stages yet. They are added from phase 2 onward.
   paths or run bookkeeping (`src/hft/runner/stage.py`).
 - `tests/test_hygiene.py` forbids CUDA, cuDF, CuPy, pandas, float16, AMP, `input()`, global warning
   filters, swallowed exceptions and hard-coded data paths in `src/`.
-- The user runs anything that needs lakeapi credentials or takes hours (`docs/project/refactor-plan.md`).
+- The user runs anything that takes hours, such as the full ingest (`docs/project/refactor-plan.md`).
 - Refactor rules and the definition of done: `docs/project/refactor-plan.md`,
   `docs/project/implementation-plan.md` §4.12.
 
@@ -103,19 +110,21 @@ The pipeline has no real stages yet. They are added from phase 2 onward.
 - `docs/project/local-pipeline-requirements.md`: what the pipeline must do, and what it deliberately
   does not do
 - `docs/project/data-contract.md`, `docs/project/data-download.md`: storage, schema, loader, ingest
+- `docs/project/bybit-format-notes.md`: the observed format of the Bybit archive
+- `docs/project/adr/`: architecture decision records (0001: Bybit source and per-message store)
 - `docs/project/evaluation-protocol.md`: splits, labels, metrics, baselines, backtest rules
 - `docs/project/file-map.md`: which original file becomes which module
 
 ## Decisions that belong to the developer
 
 Open decisions are listed in `docs/project/implementation-plan.md` §6. Among them:
-- data root for real data (needed in phase 2);
-- data range and split dates; warm-up days; gap threshold;
+- split dates and warm-up days (data range, data root, clock and ingest gap threshold were decided
+  on 2026-12-05);
 - horizon, threshold, window, depth and stride;
 - the DeepLOB input layout and LSTM dropout;
 - batch size;
 - fee, latency and sizing;
 - MLflow;
-- the `trades` table.
+- a trades source for traded volume.
 
 Configuration values are never chosen in code (`.claude/rules/config.md`).

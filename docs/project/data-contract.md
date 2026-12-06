@@ -2,50 +2,86 @@
 
 One loader serves every model. A model declares what it needs (`DataSpec`); it never opens a file.
 
-## Storage layout (`$HFT_DATA_ROOT`)
+## Storage layout (`run.data_root`, `~/hft-data` for real data)
 
 ```
-raw/book/exchange=BINANCE/symbol=BTC-USDT/date=YYYY-MM-DD/data.parquet   immutable, zstd
-raw/_manifest.parquet                    one row per (table, date): rows, first/last ts, max gap, sha256
+lob/bybit-spot-BTCUSDT/YYYY-MM-DD.parquet       one file per UTC day; the immutable input
+lob/bybit-spot-BTCUSDT/_manifest/YYYY-MM-DD.json per-day record: source, raw sha256, checks, status
 features/<feature_set>/<config_hash>/date=YYYY-MM-DD/{X.npy,ts.npy,mid.npy,meta.json}
 labels/<config_hash>/date=YYYY-MM-DD/{y.npy,meta.json}   separate cache: a label change does not rebuild features
-runs/<run_id>/                           one directory per pipeline run (implementation-plan.md §3)
-scratch/                                 ad-hoc output from notebooks; never read by the pipeline
-mlflow.db, mlartifacts/
+runs/<run_id>/                                   one directory per run (pipeline or ingest)
+scratch/                                         ad-hoc output from notebooks; never read by the pipeline
 ```
 
-- One file per UTC day. A day file is sorted by `received_time` and has no duplicate rows.
-- `raw/` is written only by `hft ingest`. Everything else is a cache that can be deleted and rebuilt.
+- `lob/` is written only by `hft ingest` (`data-download.md`). The raw archive files it is built
+  from live in `ingest.raw_dir` (`~/data/lob-raw`) only until their day is verified, then they are
+  deleted. The day files are therefore the input of record; rebuilding one needs a new download.
+- Everything else is a cache that can be deleted and rebuilt.
 - `config_hash` = hash of the resolved feature config (for `features/`) or label config plus the
   feature cache key (for `labels/`). Changing a parameter creates a new directory; nothing is
   overwritten.
 
-## Raw `book` schema
+## Source
+
+Bybit spot BTCUSDT, from Bybit's public historical archive: one zip of JSON-lines messages per UTC
+day, a 200-level book as a snapshot followed by deltas. Observed format, cadence and day boundaries:
+`bybit-format-notes.md`. The earlier Binance data from lakeapi is gone and not comparable.
+
+## Day file schema
+
+One row per order book message whose clock falls inside the day, in file order, after that message
+has been applied to the full 200-level book. Rows are sorted by time.
 
 | Column | Type | Notes |
 |---|---|---|
-| `received_time` | Datetime(ns, UTC) | **The clock.** Strictly non-decreasing within a day. |
-| `origin_time` | Datetime(ns, UTC) | Exchange time. Unreliable (epoch-zero values seen). Informational only. |
-| `bid_{i}_price`, `ask_{i}_price` | Float64 | `i` = 0..19, level 0 is best. |
+| `ts` | Datetime(ms, UTC) | **The clock** (decision 2026-12-05). Bybit's push time, as delivered. Non-decreasing. |
+| `cts` | Datetime(ms, UTC) | Matching-engine time of the book state, as delivered. 1–38 ms before `ts` on the samples. Informational. |
+| `u` | Int64 | Update id. +1 per delta; restarts at 1 after a Bybit service restart. |
+| `seq` | Int64 | Cross sequence; strictly increasing over deltas. |
+| `valid` | Boolean | False while the local book is not known to equal Bybit's (after a sequence violation, until the next snapshot). |
+| `segment` | Int32 | Continuity segment within the day, from 0. Grows by one at a Bybit service restart (`u = 1` snapshot), a resync snapshot, or the snapshot that restores the book after a violation. Not at time gaps. |
+| `bid_{i}_price`, `ask_{i}_price` | Float64 | `i` = 0..`levels`-1 (`levels` = 10 in the config), level 0 is best. Null if the side has fewer levels. |
 | `bid_{i}_size`, `ask_{i}_size` | Float64 | Base-asset quantity at that level. |
 
-Other columns delivered by lakeapi (for example sequence number, symbol, exchange) are kept as-is.
-On the first real download, print the actual schema and update this table. Do not guess.
+- Column order: `ts, cts, u, seq, valid, segment, bid_0_price, bid_0_size, …, bid_9_size, ask_0_price, …,
+  ask_9_size` (`hft.data.schema`).
+- Precision: prices (1 decimal) and sizes (up to 6 decimals) are parsed exactly and converted to
+  float64 once; float64 holds every delivered value exactly as its nearest double, which round-trips
+  to the delivered string.
+- Day boundary: a file starts at the day's opening snapshot, 0.02–3.0 s after midnight (median
+  1.7 s over the 583 days). The messages between midnight and that snapshot exist only in the
+  previous day's archive file and are not emitted anywhere, so every midnight has a hole of up to
+  3 s, and `segment` starts again at 0 each day.
 
-Observed in the old data (saved notebook outputs at `490027e`, two different samples):
-- Normalised 2024-10-15 → 10-31 data: about 6.3 snapshots/s, largest gap 10.3 s.
-- 2025-03-05 → 03-10 predictions file: inter-arrival 0.041–6.17 s, mean 0.155 s.
+Sampling is **irregular and changes over the period**. Bybit pushes on a 200 ms grid up to and
+including part of 2026-03-19 and on a 100 ms grid after it, and skips grid intervals without a book
+change. Days have 400,552–431,951 rows before the switch and 533,265–860,967 after it (343 million
+rows in total). A fixed number of rows is therefore not a fixed amount of time, and not the same
+amount of time in different parts of the period. Consumers work on durations, or on a fixed time
+grid derived from these rows (decision 13 in `implementation-plan.md`).
 
-Sampling is **irregular**. "100 ticks" is not a fixed amount of time.
+**Full period as ingested (2026-12-06; per-day manifests):**
+- 583 of 583 days verified, 22.3 GB.
+- 0 invalid rows and 0 sequence violations.
+- No crossed book, thin side, non-positive value or deletion of a missing level.
+- The closing snapshot matches the rebuilt book on every day.
+- 218 gaps over 2 s on 90 days, the longest 142.8 s (2025-06-17).
+- 21 service restarts on 20 days and 12 resyncs on 11 days.
+- Segments per day: 1 on 554 days, 2 on 26, 3 on 2 and 4 on 1.
+- `hft ingest report` prints the per-day table.
 
 ## Gaps
 
-`hft.data.gaps` computes, per day, the positions where `received_time[i+1] - received_time[i]`
-exceeds the gap threshold from config. Consumers get a boolean mask.
+`hft.data.gaps` computes, per day, the positions where `ts[i+1] - ts[i]` exceeds the gap threshold
+from config. Consumers get a boolean mask. The ingest already counts these gaps per day with the same
+idea (`ingest.gap_max_s`, 2 s). The largest normal step on the sample days is 0.8 s; over the full
+period 218 steps exceed 2 s, and a Bybit service restart leaves about 3 s.
 
-- A window or a label horizon that spans a gap is invalid and is excluded from every dataset.
-- Day boundaries are not gaps by themselves; a window may cross midnight if the data is continuous.
-  **Open decision 6** (`implementation-plan.md`): confine windows and horizons to one UTC day instead.
+- A window or a label horizon that spans a gap, crosses a `segment` boundary, or contains a row
+  with `valid = false`, is invalid and is excluded from every dataset.
+- Midnight is never continuous: a hole of up to 3 s before the opening snapshot (see above), and
+  `segment` restarts per day. **Open decision 6** (`implementation-plan.md`, recommended): confine
+  windows and horizons to one UTC day. Crossing midnight would need stitching across the hole.
 - No forward-fill or interpolation across gaps.
 
 ## Loader API (`hft.data.loader`)
@@ -58,7 +94,7 @@ class LobLoader:
         """Days of a split from the split config. Raises on TEST unless allow_test."""
 
     def scan_book(self, start: datetime, end: datetime, depth: int) -> pl.LazyFrame:
-        """Raw snapshots in [start, end). Lazy. For deterministic models and analysis."""
+        """Stored rows (one per Bybit message) in [start, end). Lazy. For deterministic models and analysis."""
 
     def bars(self, start: datetime, end: datetime, every: str) -> pl.LazyFrame:
         """Regular-grid view: last mid/bid/ask and book sizes per interval, as known at interval end."""
@@ -77,9 +113,9 @@ class DataSpec:            # declared by each model, filled from its config
     feature_set: str
 ```
 
-**DECISION — traded volume.** The `book` table has resting sizes, not traded volume. "Price-volume per
-second" bars need the lakeapi `trades` table as a second raw source. Ask the user whether to ingest
-`trades` before implementing volume in `bars()`.
+**DECISION — traded volume.** The order book has resting sizes, not traded volume. "Price-volume per
+second" bars need a trades feed as a second raw source, which `hft ingest` does not fetch. Ask the
+user before implementing volume in `bars()`.
 
 ## Feature cache and `WindowDataset`
 
@@ -87,7 +123,8 @@ second" bars need the lakeapi `trades` table as a second raw source. Ask the use
   `y.npy` int8 in the separate `labels/` cache (`-1` = no valid label). Opened with `np.load(..., mmap_mode="r")`.
 - The dataset holds an index of valid end positions `j`. Sample `j` returns
   `X[j-W+1 : j+1]` and `y[j]`. It never copies the full array.
-- Valid `j`: the window and the label horizon contain no gap, and `y[j] != -1`.
+- Valid `j`: the window and the label horizon contain no gap, no `segment` boundary and no row with
+  `valid = false`, and `y[j] != -1`.
 - `stride` subsamples the index, not the array.
 - Size check before building: `rows x features x 4 bytes`, compared against free disk and the memory
   budget. The array stays a memmap; do not `.to(device)` the whole thing.
@@ -102,8 +139,9 @@ window is a cheap merge.
 ## Labels (`hft.labels`)
 
 - Input: raw `mid = (bid_0_price + ask_0_price) / 2` in Float64.
-- Decision time is `ts[j]`. The future price is the mid of the first snapshot with
-  `received_time >= ts[j] + horizon`.
+- Decision time is `ts[j]`. The future price is the mid of the first row with
+  `ts >= ts[j] + horizon`, in the same day and the same `segment`, with no gap in between;
+  otherwise the label is `-1`.
 - Label rules are in `evaluation-protocol.md`; label values are config.
 
 ## Batch/online parity
@@ -115,7 +153,7 @@ same interface later. **DECISION:** live websocket ingestion is out of scope unt
 ## Checklist for any change to data code
 
 - [ ] No pandas/cuDF import; lazy scan; at most one day collected at a time
-- [ ] `received_time` is the only clock used
+- [ ] `ts` is the only clock used
 - [ ] New feature has a perturbation test in `tests/invariants/`
 - [ ] Gaps respected (mask used, nothing filled)
 - [ ] Cache key (`config_hash`) changes when behaviour changes

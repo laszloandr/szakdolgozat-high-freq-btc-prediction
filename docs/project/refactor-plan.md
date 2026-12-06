@@ -30,5 +30,5 @@ published numbers (`discovery-report.md`).
    reference and never imported.
 7. **Scope discipline.** A newly found defect is added to `known-defects.md` as `open` and reported.
    It is not fixed inside an unrelated phase.
-8. **The user runs long or credentialed jobs.** Anything that needs lakeapi credentials or takes
-   hours is run by the user. Prepare the command and the expected output; do not start it unasked.
+8. **The user runs long or credentialed jobs.** Anything that needs credentials or takes hours (the
+   full `hft ingest` run, training) is run by the user. Prepare the command and the expected output; do not start it unasked.

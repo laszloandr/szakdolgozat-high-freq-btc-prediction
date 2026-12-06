@@ -1,7 +1,7 @@
 # High-frequency BTC-USDT direction prediction (DeepLOB)
 
 Thesis project. It predicts the short-term direction of the BTC-USDT mid price (down / flat / up) from
-Binance limit-order-book snapshots, using a DeepLOB-style CNN + Inception + LSTM network. A simple
+Bybit spot limit-order-book data, using a DeepLOB-style CNN + Inception + LSTM network. A simple
 trading simulation then checks whether the signal survives realistic execution.
 
 ## Status: being rebuilt
@@ -18,10 +18,14 @@ found three independent defects, each of which invalidates them:
 
 Details and evidence: [`docs/project/discovery-report.md`](docs/project/discovery-report.md).
 
+The data source has also changed: the old results used Binance data from lakeapi, which is no longer
+available. The rebuilt pipeline uses Bybit's free historical order book archive, so nothing from before
+is comparable.
+
 The pipeline is being rebuilt as a tested, reproducible local package (`src/hft/`). Plan and progress:
 [`docs/project/implementation-plan.md`](docs/project/implementation-plan.md). The package so far
-contains the configuration, the stage runner and run records; the data, model and evaluation stages
-follow phase by phase. The original root scripts are not meant to be run.
+contains the configuration, the stage runner, run records and the order book ingest (`hft ingest`);
+the feature, model and evaluation stages follow phase by phase. The original root scripts are not meant to be run.
 
 ## Setup
 

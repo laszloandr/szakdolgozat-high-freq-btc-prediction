@@ -6,8 +6,6 @@ The module layout is in §3 of that file.
 
 | Existing file | What it does | Becomes (phase) | Keep | Drop or fix |
 |---|---|---|---|---|
-| `I_lakeapi.ipynb` | One `lakeapi.load_data(table="book")` call for one hard-coded range; chunking was done by editing and re-running the cell | `hft/data/ingest.py` (2) | table/symbol/exchange arguments | multi-day requests, file naming, notebook form |
-| `data_quality_check.ipynb` | Row counts, gaps, feature stats (cuDF/CuPy) | `hft/data/gaps.py`, ingest quality gate, `hft ingest --report` (2) | the checks themselves | cuDF/CuPy, use of `origin_time` |
 | `II_preprocessing_normalize_data.py` | "Rolling" z-score per 15-day file; in practice each file is scaled with its own last 5 days | `hft/features/normalize.py` (3) | idea of pooled mean/variance from per-day sufficient statistics | update-then-normalise order (D1), per-file statistics, normalising all 20 levels into a copy of raw |
 | `gpu_loaders.py` | Loads everything to the GPU, windows, labels, split | `hft/datasets/windows.py` (5); labels to `hft/labels/` (4) | index-based windowing with stride | label from normalised mid (D2), `float16` (D15), whole dataset on device, fractional split, random sampler on val (D14), no gap handling |
 | `deeplob_optimized.py` | File discovery + `InceptionModule` + `DeepLOB` | `hft/models/deeplob.py` (6) | layer structure, channel allocation logic | import-time CUDA calls and prints, file discovery, hard-coded data path, `time` calls in `forward`, implicit column layout (D18) |
@@ -25,3 +23,7 @@ Already handled in phase 0:
 - `models/` and `results/`: removed from git tracking and moved to `legacy/`.
 
 Handled in phase 1: `requirements.txt` deleted, replaced by `pyproject.toml` + `uv.lock`.
+
+Handled in phase 2: `I_lakeapi.ipynb` (lakeapi download) and `data_quality_check.ipynb` (cuDF checks
+of the Binance data) deleted when the source changed to Bybit's archive. `hft ingest` replaces both;
+nothing of them carried over (`git show 490027e:I_lakeapi.ipynb`).

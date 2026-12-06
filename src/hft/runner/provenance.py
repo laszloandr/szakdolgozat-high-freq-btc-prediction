@@ -34,7 +34,7 @@ def _package_version(name: str) -> str | None:
         return None
 
 
-def environment(device: torch.device) -> dict[str, str | None]:
+def environment(device: torch.device | None) -> dict[str, str | None]:
     lock = PROJECT_ROOT / "uv.lock"
     return {
         "python": sys.version.split()[0],
@@ -43,6 +43,7 @@ def environment(device: torch.device) -> dict[str, str | None]:
         "torch": torch.__version__,
         "numpy": _package_version("numpy"),
         "pydantic": _package_version("pydantic"),
+        "pyarrow": _package_version("pyarrow"),
         "uv_lock_sha256": hashlib.sha256(lock.read_bytes()).hexdigest() if lock.is_file() else None,
-        "device": str(device),
+        "device": str(device) if device is not None else None,
     }

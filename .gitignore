@@ -9,7 +9,6 @@ __pycache__/
 .pytest_cache/
 
 # Ideiglenes könyvtárak és cache-k
-.lake_cache/
 temp/
 *.tmp
 
@@ -28,10 +27,10 @@ Thumbs.db
 .claude/settings.local.json
 
 # Data, run outputs and artifacts never go into git (.claude/rules/git-workflow.md)
-data/
-runs/
-models/
-results/
+/data/
+/runs/
+/models/
+/results/
 *.parquet
 *.pt
 .venv/
@@ -43,3 +42,7 @@ legacy/stray-output/
 
 # Smoke-run output (configs/smoke.yaml)
 .smoke/
+
+# Local secrets; never committed
+.env
+.env.*

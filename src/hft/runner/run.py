@@ -5,35 +5,27 @@ selection, cache keys and reuse, atomic output, seeding, logging and the run rec
 `run.data_root`:
 
     cache/<stage>/<key>/        a stage's output; it exists only if the stage succeeded
-    runs/<run_id>/              config.yaml, manifest.json, run.log (+ metrics.json from stages)
-    runs/latest -> <run_id>     moved only by a successful run (requirement O8)
+    runs/<run_id>/              the run record (hft.runner.record)
 """
 
-import json
 import logging
-import os
-import secrets
 import shutil
-import sys
 import time
 import traceback
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
 import torch
 
-from hft.config import Config, config_hash, dump_config, to_plain
+from hft.config import Config, to_plain
 from hft.device import get_device
-from hft.runner import provenance
 from hft.runner.cache import RunnerError, stage_key, stage_output
+from hft.runner.record import finish_run, start_run, write_json
 from hft.runner.stage import Stage, StageContext
 from hft.seed import set_seed
-
-_LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 
 
 @dataclass(frozen=True)
@@ -77,19 +69,20 @@ def execute(
                 f"run it before starting from {stages[first].name!r}"
             )
 
-    run_id = f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{secrets.token_hex(3)}"
-    runs_root = data_root / "runs"
-    run_dir = runs_root / run_id
-    run_dir.mkdir(parents=True)
-    (run_dir / "config.yaml").write_text(dump_config(cfg))
-    log = _open_log(run_dir, run_id)
-    record = _new_record(
-        cfg, run_id, stages, device, from_stage, to_stage, force, config_path, argv
+    run = start_run(
+        cfg,
+        kind="pipeline",
+        pipeline=[s.name for s in stages],
+        device=device,
+        config_path=config_path,
+        argv=argv,
+        extra={"selection": {"from": from_stage, "to": to_stage, "force": force}, "stages": []},
     )
-    _write_json(run_dir / "manifest.json", record)
+    record, log = run.record, run.log
     started = time.monotonic()
-    log.info("run %s started: %d stage(s), data root %s", run_id, len(stages), data_root)
+    log.info("run %s started: %d stage(s), data root %s", run.run_id, len(stages), data_root)
 
+    status = "aborted"
     try:
         failed = False
         for index, stage in enumerate(stages):
@@ -114,21 +107,12 @@ def execute(
                 entry["status"] = "reused"
                 log.info("stage %s: reused %s", stage.name, output)
             else:
-                failed = not _run_stage(stage, cfg, keys, output, run_id, device, log, entry)
-            _write_json(run_dir / "manifest.json", record)
-        record["status"] = "failed" if failed else "succeeded"
-    except BaseException:
-        record["status"] = "aborted"
-        raise
+                failed = not _run_stage(stage, cfg, keys, output, run.run_id, device, log, entry)
+            run.save()
+        status = "failed" if failed else "succeeded"
     finally:
-        record["ended_at"] = _now()
-        record["duration_s"] = round(time.monotonic() - started, 3)
-        _write_json(run_dir / "manifest.json", record)
-        log.info("run %s %s in %.1f s", run_id, record["status"], record["duration_s"])
-        if record["status"] == "succeeded":
-            _point_latest(runs_root, run_id)
-        _close_log(log)
-    return RunResult(run_id=run_id, status=record["status"], run_dir=run_dir)
+        finish_run(run, status, time.monotonic() - started)
+    return RunResult(run_id=run.run_id, status=status, run_dir=run.run_dir)
 
 
 def _validate(cfg: Config, stages: tuple[Stage, ...]) -> None:
@@ -200,7 +184,7 @@ def _run_stage(
                 log=stage_log,
             )
         )
-        _write_json(
+        write_json(
             tmp / "_stage.json",
             {
                 "stage": stage.name,
@@ -233,83 +217,3 @@ def _run_stage(
         for leftover in (tmp, old):
             if leftover.exists():
                 shutil.rmtree(leftover)
-
-
-def _new_record(
-    cfg: Config,
-    run_id: str,
-    stages: tuple[Stage, ...],
-    device: torch.device,
-    from_stage: str | None,
-    to_stage: str | None,
-    force: bool,
-    config_path: Path | None,
-    argv: Sequence[str] | None,
-) -> dict[str, Any]:
-    sha, dirty = provenance.git_state(provenance.PROJECT_ROOT)
-    env = provenance.environment(device)
-    reasons, gaps = [], []
-    if sha is None:
-        reasons.append("code version unknown")
-        gaps.append("code version unknown: not a git checkout or git unavailable")
-    if dirty:
-        reasons.append("uncommitted changes in the working tree")
-        gaps.append("uncommitted changes in the working tree")
-    if cfg.run.provisional:
-        reasons.append("configuration marked provisional")
-    if env["uv_lock_sha256"] is None:
-        gaps.append("no uv.lock: dependency versions are not pinned")
-    if device.type == "mps":
-        gaps.append("MPS results are reproducible only within a tolerance on the same machine")
-    return {
-        "run_id": run_id,
-        "status": "running",
-        "started_at": _now(),
-        "ended_at": None,
-        "duration_s": None,
-        "command": list(argv) if argv is not None else None,
-        "config_path": str(config_path) if config_path is not None else None,
-        "config_hash": config_hash(to_plain(cfg)),
-        "pipeline": [s.name for s in stages],
-        "selection": {"from": from_stage, "to": to_stage, "force": force},
-        "provisional": {"flag": bool(reasons), "reasons": reasons},
-        "code": {"git_sha": sha, "dirty": dirty},
-        "environment": env,
-        "seed": cfg.run.seed,
-        "inputs": [],
-        "stages": [],
-        "reproducibility_gaps": gaps,
-    }
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
-
-
-def _write_json(path: Path, data: dict[str, Any]) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
-    os.replace(tmp, path)
-
-
-def _point_latest(runs_root: Path, run_id: str) -> None:
-    tmp = runs_root / f".latest-{run_id}"
-    tmp.symlink_to(run_id)
-    os.replace(tmp, runs_root / "latest")
-
-
-def _open_log(run_dir: Path, run_id: str) -> logging.Logger:
-    log = logging.getLogger(f"hft.run.{run_id}")
-    log.setLevel(logging.INFO)
-    log.propagate = False
-    formatter = logging.Formatter(_LOG_FORMAT)
-    for handler in (logging.FileHandler(run_dir / "run.log"), logging.StreamHandler(sys.stderr)):
-        handler.setFormatter(formatter)
-        log.addHandler(handler)
-    return log
-
-
-def _close_log(log: logging.Logger) -> None:
-    for handler in list(log.handlers):
-        handler.close()
-        log.removeHandler(handler)
