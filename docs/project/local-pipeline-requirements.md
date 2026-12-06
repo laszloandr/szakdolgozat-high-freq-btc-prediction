@@ -62,7 +62,9 @@ Legend: unmarked = met by the design · **⚠** = met with a named shortfall · 
 - T6. A model's score is never shown without baselines and class distribution. → eval protocol
 - T7. A result produced from uncommitted code, a smoke config or a frictionless backtest says so on
   the artefact itself. → `provisional` in the manifest and in the report header
-- T8. Raw data cannot be altered after download. → immutable raw store, checksums in the data manifest
+- T8. Raw data cannot be altered after download. → the per-day Parquet store is the immutable input;
+  each day's manifest records the archive's etag and sha256. **⚠** the archive zips themselves are
+  deleted after verification, so re-converting a day needs a new download
 
 ## 4. As developer — and Claude Code working in the repo
 

@@ -2,7 +2,8 @@
 
 `hft ingest` fills the order book store one UTC day at a time from Bybit's free historical archive
 (spot, BTCUSDT). The format it relies on is recorded in `bybit-format-notes.md`; the stored schema
-and layout in `data-contract.md`. The developer runs the full period; it takes hours.
+and layout in `data-contract.md`. The developer runs the full period; it takes hours. It was run
+on 2026-12-06 (see "Measured").
 
 The previous source (lakeapi, Binance spot) was paid, its data is no longer available, and it has
 been removed. Nothing produced from it is comparable with the Bybit data: different exchange,
@@ -125,7 +126,7 @@ read-only and creates no run.
 retries, backoff_s, timeout_s}`, `checks.{crossed_book, thin_side, nonpositive, gap, delete_missing,
 snapshot_mismatch}`. Output goes to `<run.data_root>/lob/<source>-<market>-<symbol>/`.
 
-## Measured on samples (2026-12-05)
+## Measured (samples 2026-12-05, full run 2026-12-06)
 
 | | |
 |---|---|
@@ -139,6 +140,12 @@ snapshot_mismatch}`. Output goes to `<run.data_root>/lob/<source>-<market>-<symb
 
 Estimate for the full period: about 3.5–4 hours; 12–30 GB of Parquet (about 24 GB at the median
 ratio); raw files on disk at any moment at most `max_raw_days` zips plus the one being converted.
+
+**Actual full run (2026-12-06, run `20261206T092254Z-f55d3a`, clean tree):**
+- 583 of 583 days verified and their raw files deleted.
+- 2 h 51 min (10,254 s); peak memory 550 MB.
+- 22.3 GB of Parquet.
+- Data observations from the run: `data-contract.md` and `bybit-format-notes.md`.
 
 ## Checklist
 

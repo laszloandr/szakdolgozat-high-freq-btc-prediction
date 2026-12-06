@@ -5,8 +5,9 @@ Status:
 - Decisions 1–3 taken, plus the Python version from decision 7 (§6).
 - Phase 0 done (PR #1).
 - Phase 1 done (PR #2).
-- Phase 2 on branch `refactor/phase-2-bybit`: the source changed from lakeapi (Binance) to Bybit's
-  archive; ingest built and tested; the full-period run is the user's.
+- Phase 2 on branch `refactor/phase-2-bybit` (PR #3, open): the source changed from lakeapi
+  (Binance) to Bybit's archive; ingest built and tested; full period ingested on 2026-12-06
+  (`adr/0001-bybit-order-book-store.md`). `hft.data.gaps` moves to phase 3.
 
 **Inputs.**
 - `discovery-report.md`: verified findings H1–H13 and N1–N20, at commit `490027e`.
@@ -130,7 +131,7 @@ framework.
 | Current docs | Proposal | Reason |
 |---|---|---|
 | `features/<hash>/…/{X, ts, mid, y}`: labels inside the feature cache | Two caches: `features/<hash>/` (X, ts, mid) and `labels/<hash>/` (y) | Requirement R2: changing the threshold must not rebuild normalisation. It also makes "labels never see features" structural (D2). |
-| Windows may cross midnight when the data is continuous (`data-contract.md:42`) | Windows and horizons stay inside one UTC day (decision 6) | At ~545k rows/day, a 100-tick window plus a ~15 s horizon loses about 0.04 % of samples. In exchange, the dataset becomes a per-day index with no cross-file stitching, which is the source of H3/H7-type bugs. |
+| Windows may cross midnight when the data is continuous (`data-contract.md`, "Gaps") | Windows and horizons stay inside one UTC day (decision 6) | The loss is (window + horizon) / 1 day of samples: about 0.04 % for 20 s + 15 s. Bybit day files are not continuous at midnight anyway: a hole of up to 3 s, and `segment` restarts. In exchange, the dataset becomes a per-day index with no cross-file stitching, which is the source of H3/H7-type bugs. |
 | `run.log` + `events.jsonl` + `manifest.json` + `metrics.json` | `run.log`, `manifest.json`, `metrics.json` | `events.jsonl` serves no listed requirement. The manifest already holds per-stage status (O4). |
 | MLflow as the comparison index (R5, phase 7) | `hft runs list / show / diff` over the JSON files. MLflow deferred (decision 5). | The `run-record` skill: MLflow "is never a mandatory dependency". With one user, diffing JSON covers R5 until the number of runs makes it a bottleneck. |
 | Trainer keeps AdamW, early stopping and checkpointing, drops AMP | Also drop micro-batches and gradient accumulation | They existed for a 4 GB GPU. On unified memory a plain batch is simpler, and N8 disappears. Re-add only when a measured memory limit requires it. |
@@ -221,8 +222,8 @@ individual fix.
 features → labels → train → eval → backtest → report
 ```
 
-- `ingest` is separate. The user runs it, it needs credentials, and its output is the immutable
-  input, not a run artifact.
+- `ingest` is separate (`hft ingest`). The user runs it because it takes hours, and its output is
+  the immutable input, not a run artifact. Each ingest execution still writes its own run record.
 - Splits and windows are not stages. The index is cheap to compute from config and the caches.
 
 **Run directory:** `$HFT_DATA_ROOT/runs/<run_id>/{manifest.json, config.yaml, run.log, metrics.json,
@@ -372,12 +373,15 @@ that replaces the code):
 - Re-running is a no-op for verified days. Done.
 - A kill mid-day leaves nothing that passes verification. Done (`.part`, `.parquet.tmp`).
 - Three consecutive real days end to end with cleanup in dry-run mode. Done 2026-12-05.
-- **User action:** run the full period (`data-download.md`).
+- **User action:** run the full period (`data-download.md`). Done 2026-12-06: 583/583 days verified,
+  22.3 GB, 0 invalid rows, 90 days with a gap warning, 29 days with more than one segment; the push grid
+  switches from 200 ms to 100 ms on 2026-03-19 (ADR 0001).
 
 ### Phase 3: Causal features
 **Goal.** Look-ahead-free normalised features in a per-day float32 cache. This closes D1, D15 and
 D18.
-**Depends on.** Phase 2 (store, gaps); decisions 8 (layout) and 7 (k, depth).
+**Depends on.** Phase 2 (store); decisions 13 (time base), 8 (layout) and 7 (k, depth). Builds
+`hft/data/gaps.py` (gap, `segment` and `valid` mask) as its first item.
 **Moves.** `git mv II_preprocessing_normalize_data.py hft/features/normalize.py`, then rewrite.
 
 | Item | Action |
@@ -389,8 +393,10 @@ D18.
 
 **Risks.**
 - Sizes with zero variance in a window. Define the rule (for example a floor on σ) as config.
-- Feature cache size: ~87 MB/day at depth 10 (40 × 4 bytes × ~545k rows). A size check runs before
-  building (`data-contract.md`).
+- Feature cache size at depth 10 (40 float32 values per row):
+  - on a 200 ms grid: at most 432,000 rows, about 69 MB a day and about 40 GB for the period;
+  - per message: up to 861,000 rows, about 138 MB a day.
+  A size check runs before building (`data-contract.md`).
 
 **Acceptance.** These are the acceptance tests for D1:
 - Multiplying the prices of day 6 onward by 10 leaves the features of days ≤ 5 bit-identical.
@@ -413,7 +419,7 @@ only, no windows) forward into this phase rather than reorder the phases.
 
 | Item | Action |
 |---|---|
-| `hft/labels/forward.py` | The future mid is that of the first row with `ts ≥ ts[j] + horizon`, within the same day. Invalid (−1) if past the end of the day or across a gap. Classes by threshold. |
+| `hft/labels/forward.py` | The future mid is that of the first row with `ts ≥ ts[j] + horizon`, within the same day and `segment`. Invalid (−1) if past the end of the day, across a gap or a `segment` boundary, or touching a row with `valid = false`. Classes by threshold. |
 | `hft/labels/evidence.py` | On train days: distribution of \|r\| at the horizon, class balance for candidate thresholds, median spread in return units. Written as JSON plus a small table in the stage's artifacts. |
 | Stage | `labels`, with a cache separate from features |
 | `datasets/splits.py` (minimal) | Date ranges from config; `days(split, allow_test=False)` |
@@ -441,7 +447,7 @@ horizon) may need to change. That is a research decision, surfaced here and not 
 
 | Item | Action |
 |---|---|
-| `WindowDataset` | Index of valid end positions `j` per day: the window has no gap, `y[j] ≠ −1`, stride on the index. `__getitem__` returns `(X[j−W+1:j+1], y[j], ts[j])` from memmap; never copies the whole array; never moves it to the device whole. |
+| `WindowDataset` | Index of valid end positions `j` per day: the window has no gap, no `segment` boundary and no row with `valid = false`; `y[j] ≠ −1`; stride on the index. `__getitem__` returns `(X[j−W+1:j+1], y[j], ts[j])` from memmap; never copies the whole array; never moves it to the device whole. |
 | Embargo | Config validation rejects an embargo shorter than window + horizon + stride in time. Samples whose window or horizon touches the embargo are excluded. |
 | Test guard | `windows(Split.TEST)` raises without `allow_test` |
 | Train sampling | Shuffle inside train only, seeded; val and test sequential |
@@ -616,7 +622,7 @@ Recommendations are marked. Values are never chosen in code (`.claude/rules/conf
 | 10 | Batch size | **Batch 1,024, mean loss, no accumulation, lr 1e-3 (recommended).** This is what effectively ran: AdamW's update barely changes when the loss is summed rather than averaged. Or another value, chosen by the user. |
 | 11 | Backtest values | Fee per side, latency, position sizing, streak length. The config refuses zeros unless the run is marked a diagnostic. |
 | 12 | Trades source | Defer until a model needs traded volume. The order book archive has no trades; a second source would be needed. |
-| 13 | Time base for features and labels (phase 3) | The push grid is 200 ms until 2026-03/08 and 100 ms after, with quiet intervals skipped. **Resample every day to one fixed grid of 200 ms or coarser, taking the book as of the end of each interval (recommended):** the 100 ms data contains every 200 ms state, so the whole period becomes homogeneous and a window of N steps is always N × grid. Or keep per-message rows and define windows and horizons in time only. Or restrict the period to one side of the switch. |
+| 13 | Time base for features and labels (phase 3) | The push grid is 200 ms through 2026-03-18 and 100 ms from 2026-03-19, with quiet intervals skipped. **Resample every day to one fixed grid of 200 ms or coarser, taking the book as of the end of each interval (recommended):** the 100 ms data contains every 200 ms state, so the whole period becomes homogeneous and a window of N steps is always N × grid. Or keep per-message rows and define windows and horizons in time only. Or restrict the period to one side of the switch. |
 
 ---
 

@@ -78,11 +78,15 @@ enumerates every position with no timestamp check. Timestamps are not loaded at 
 irregular (0.04–6 s between snapshots, gaps over 10 s observed), so a window or horizon counted in ticks
 covers a variable amount of time and can span a hole or a file boundary.
 
-**Required behaviour.** Gap mask from `hft.data.gaps`; windows and horizons spanning a gap are
-invalid; horizon expressed as a duration. See `data-contract.md`.
+**Required behaviour.** Gap mask from `hft.data.gaps`. A window or horizon that spans a gap, crosses a
+`segment` boundary, or touches a row with `valid = false` is invalid. The horizon is a duration. See
+`data-contract.md`. On the Bybit data the issue persists: 200/100 ms push grid, quiet intervals
+skipped, 218 gaps over 2 s, and 29 days with several segments over the full period.
 
 **Acceptance tests.**
 - Synthetic day with a 30 s hole: no dataset sample has a window or horizon covering the hole.
+- Synthetic day with two segments: no window or horizon crosses the boundary; rows with
+  `valid = false` are never inside a window or horizon.
 - Every returned window has strictly increasing timestamps and no step above the configured gap
   threshold.
 - Dataset length equals the count computed independently from the mask.

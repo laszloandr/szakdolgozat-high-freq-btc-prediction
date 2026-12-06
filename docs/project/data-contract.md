@@ -48,27 +48,40 @@ has been applied to the full 200-level book. Rows are sorted by time.
 - Precision: prices (1 decimal) and sizes (up to 6 decimals) are parsed exactly and converted to
   float64 once; float64 holds every delivered value exactly as its nearest double, which round-trips
   to the delivered string.
-- Day boundary: a file starts at the day's opening snapshot, 0.6–2.2 s after midnight on the
-  samples. The messages between midnight and that snapshot exist only in the previous day's archive
-  file and are not emitted anywhere.
+- Day boundary: a file starts at the day's opening snapshot, 0.02–3.0 s after midnight (median
+  1.7 s over the 583 days). The messages between midnight and that snapshot exist only in the
+  previous day's archive file and are not emitted anywhere, so every midnight has a hole of up to
+  3 s, and `segment` starts again at 0 each day.
 
-Sampling is **irregular and changes over the period**. Bybit pushes on a 200 ms grid until some day
-between 2026-03-15 and 2026-08-15 and on a 100 ms grid after it, and skips grid intervals without a
-book change; days have about 430,000 to 860,000 rows. A fixed number of rows is therefore not a fixed
-amount of time, and not the same amount of time in different parts of the period. Consumers work on
-durations, or on a fixed time grid derived from these rows (decision 13 in `implementation-plan.md`).
+Sampling is **irregular and changes over the period**. Bybit pushes on a 200 ms grid up to and
+including part of 2026-03-19 and on a 100 ms grid after it, and skips grid intervals without a book
+change. Days have 400,552–431,951 rows before the switch and 533,265–860,967 after it (343 million
+rows in total). A fixed number of rows is therefore not a fixed amount of time, and not the same
+amount of time in different parts of the period. Consumers work on durations, or on a fixed time
+grid derived from these rows (decision 13 in `implementation-plan.md`).
+
+**Full period as ingested (2026-12-06; per-day manifests):**
+- 583 of 583 days verified, 22.3 GB.
+- 0 invalid rows and 0 sequence violations.
+- No crossed book, thin side, non-positive value or deletion of a missing level.
+- The closing snapshot matches the rebuilt book on every day.
+- 218 gaps over 2 s on 90 days, the longest 142.8 s (2025-06-17).
+- 21 service restarts on 20 days and 12 resyncs on 11 days.
+- Segments per day: 1 on 554 days, 2 on 26, 3 on 2 and 4 on 1.
+- `hft ingest report` prints the per-day table.
 
 ## Gaps
 
 `hft.data.gaps` computes, per day, the positions where `ts[i+1] - ts[i]` exceeds the gap threshold
 from config. Consumers get a boolean mask. The ingest already counts these gaps per day with the same
-idea (`ingest.gap_max_s`, 2 s; the largest normal step on the samples is 0.8 s, and Bybit service
-restarts leave about 3 s).
+idea (`ingest.gap_max_s`, 2 s). The largest normal step on the sample days is 0.8 s; over the full
+period 218 steps exceed 2 s, and a Bybit service restart leaves about 3 s.
 
 - A window or a label horizon that spans a gap, crosses a `segment` boundary, or contains a row
   with `valid = false`, is invalid and is excluded from every dataset.
-- Day boundaries are not gaps by themselves; a window may cross midnight if the data is continuous.
-  **Open decision 6** (`implementation-plan.md`): confine windows and horizons to one UTC day instead.
+- Midnight is never continuous: a hole of up to 3 s before the opening snapshot (see above), and
+  `segment` restarts per day. **Open decision 6** (`implementation-plan.md`, recommended): confine
+  windows and horizons to one UTC day. Crossing midnight would need stitching across the hole.
 - No forward-fill or interpolation across gaps.
 
 ## Loader API (`hft.data.loader`)
@@ -81,7 +94,7 @@ class LobLoader:
         """Days of a split from the split config. Raises on TEST unless allow_test."""
 
     def scan_book(self, start: datetime, end: datetime, depth: int) -> pl.LazyFrame:
-        """Raw snapshots in [start, end). Lazy. For deterministic models and analysis."""
+        """Stored rows (one per Bybit message) in [start, end). Lazy. For deterministic models and analysis."""
 
     def bars(self, start: datetime, end: datetime, every: str) -> pl.LazyFrame:
         """Regular-grid view: last mid/bid/ask and book sizes per interval, as known at interval end."""
@@ -110,7 +123,8 @@ user before implementing volume in `bars()`.
   `y.npy` int8 in the separate `labels/` cache (`-1` = no valid label). Opened with `np.load(..., mmap_mode="r")`.
 - The dataset holds an index of valid end positions `j`. Sample `j` returns
   `X[j-W+1 : j+1]` and `y[j]`. It never copies the full array.
-- Valid `j`: the window and the label horizon contain no gap, and `y[j] != -1`.
+- Valid `j`: the window and the label horizon contain no gap, no `segment` boundary and no row with
+  `valid = false`, and `y[j] != -1`.
 - `stride` subsamples the index, not the array.
 - Size check before building: `rows x features x 4 bytes`, compared against free disk and the memory
   budget. The array stays a memmap; do not `.to(device)` the whole thing.
@@ -126,7 +140,8 @@ window is a cheap merge.
 
 - Input: raw `mid = (bid_0_price + ask_0_price) / 2` in Float64.
 - Decision time is `ts[j]`. The future price is the mid of the first row with
-  `ts >= ts[j] + horizon`.
+  `ts >= ts[j] + horizon`, in the same day and the same `segment`, with no gap in between;
+  otherwise the label is `-1`.
 - Label rules are in `evaluation-protocol.md`; label values are config.
 
 ## Batch/online parity

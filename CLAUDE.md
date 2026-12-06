@@ -26,7 +26,7 @@ This project follows the lightweight data science framework in `.claude/` (see `
 
 | Stage | Status | Notes |
 |---|---|---|
-| Ingestion | built (phase 2) | `hft ingest`: Bybit archive, per day download → convert → verify → cleanup; the user runs the full period |
+| Ingestion | built (phase 2) | `hft ingest`: Bybit archive, per day download → convert → verify → cleanup; full period ingested 2026-12-06 (583 days, ADR 0001) |
 | Quality validation | built in ingest (phase 2); gap mask planned | per-day integrity checks (warn/fail) and sequence validity; `hft.data.gaps` still to come |
 | Transformation | planned (phases 3–4) | causal per-day normalisation; labels from raw mid |
 | Algorithm execution | planned (phases 6–7) | `Forecaster` interface, baselines, DeepLOB |
@@ -111,6 +111,7 @@ The `hft run` pipeline has no real stages yet; they are added from phase 3 onwar
   does not do
 - `docs/project/data-contract.md`, `docs/project/data-download.md`: storage, schema, loader, ingest
 - `docs/project/bybit-format-notes.md`: the observed format of the Bybit archive
+- `docs/project/adr/`: architecture decision records (0001: Bybit source and per-message store)
 - `docs/project/evaluation-protocol.md`: splits, labels, metrics, baselines, backtest rules
 - `docs/project/file-map.md`: which original file becomes which module
 

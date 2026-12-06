@@ -3,8 +3,9 @@
 Observed on 2026-12-05 by downloading and fully scanning two days, one early and one recent:
 2025-05-01 and 2026-12-04, BTCUSDT spot. The scan scripts were exploratory and are not part of the
 package. Everything below is observation unless marked as coming from Bybit's v5 documentation.
-Later the same day, `hft ingest` converted 2025-09-15, 2026-03-15, 2026-08-15 and 2026-12-02 → 12-04;
-what they added is in the last section.
+Later the same day, `hft ingest` converted 2025-09-15, 2026-03-15, 2026-08-15 and 2026-12-02 → 12-04
+(section "Added by the first `hft ingest` runs"). The full period was ingested on 2026-12-06
+(last section).
 
 ## Source and file naming
 
@@ -103,9 +104,26 @@ A full scan with `json` + `Decimal`-keyed dicts, streaming from the zip, ran in 
 - **Cadence.** Messages sit on a push grid of 200 ms (2025-05-01, 2025-09-15, 2026-03-15: 99 % of
   steps are 200 ms) or 100 ms (2026-08-15, 2026-12-02 → 12-04). A grid interval without a book change
   produces no message: on the quiet 2026-08-15 only 73 % of steps are 100 ms and the day has 533,000
-  messages instead of 864,000. The switch from 200 ms to 100 ms lies between 2026-03-15 and
-  2026-08-15; the per-day message counts of the full run will date it.
+  messages instead of 864,000. The full run dates the switch from 200 ms to 100 ms to 2026-03-19
+  (last section).
 - **Availability and size.** A HEAD request on every day from 2025-05-01 to 2026-12-04 returned 200
   for all 583 days; together 39.3 GB, 18–171 MB per day, mean 67 MB.
 - **No other anomaly** on these seven days: no crossed book, thin side, non-positive value, deletion
   of a missing level, update gap or backwards timestamp; 0 invalid rows.
+
+## Full period (2025-05-01 → 2026-12-04, ingested 2026-12-06)
+
+Taken from the 583 per-day manifests.
+
+| | |
+|---|---|
+| Days verified | 583 of 583; 22.3 GB of Parquet (13–106 MB per day) |
+| Push grid | 200 ms through 2026-03-18 (400,552–431,951 rows a day); 100 ms from 2026-03-19, which is a partial day with 730,649 rows; then 533,265–860,967 rows a day |
+| Opening snapshot | 0.02–3.0 s after midnight, median 1.7 s |
+| Closing snapshot | Present on every day, and matches the rebuilt book on every day |
+| Sequence violations, invalid rows | 0 |
+| Crossed book, thin side, non-positive value, deletion of a missing level | 0 |
+| Gaps over 2 s | 218 on 90 days. The longest are 142.8 s (2025-06-17), 14.0 s, 13.4 s, 11.0 s and 10.4 s |
+| Service restarts (`u = 1`) | 21 on 20 days |
+| Resync snapshots (another `u`, not 1) | 12 on 11 days |
+| Segments per day | 1 on 554 days, 2 on 26, 3 on 2 (2026-01-08, 2026-12-03) and 4 on 1 (2025-06-17) |
