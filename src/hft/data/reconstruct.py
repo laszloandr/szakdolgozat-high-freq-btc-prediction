@@ -19,6 +19,12 @@ Snapshots are classified by their `u` relative to the previous message:
   during the outage, so the book is replaced without comparison;
 - `resync`: any other `u`; replaced without comparison and recorded.
 
+Segments. `segment` numbers the stretches of rows over which the book evolved continuously from one
+snapshot. It starts at 0 and grows by one at every snapshot that is not the file's first message and
+not a restatement of a known-good book: a service restart, a resync, or the snapshot that restores
+the book after a violation. A window or label horizon must stay inside one segment. Time gaps do not
+start a segment; they are measured separately on the clock.
+
 Day boundary. Rows are emitted only for messages whose clock lies in [00:00, 24:00) UTC of the day.
 Messages outside it are applied (they keep the book right) but not emitted.
 """
@@ -58,6 +64,7 @@ class Row:
     u: int
     seq: int
     valid: bool
+    segment: int
     values: list[float | None]  # bid_0_price, bid_0_size, ..., ask_{n-1}_size
 
 
@@ -116,6 +123,7 @@ class DayReconstructor:
         self.violations: dict[str, _Counter] = {}
         self.snapshots = {kind: _Counter() for kind in SNAPSHOT_KINDS}
         self.closing = {"seen": False, "matches": None}
+        self.segment = 0
 
     def _violation(self, kind: str, msg: Message, **detail: Any) -> None:
         self.violations.setdefault(kind, _Counter()).add(line=self._line, ts=msg.ts, **detail)
@@ -143,6 +151,11 @@ class DayReconstructor:
                 kind = "restart" if msg.u == 1 else "resync"
             self.snapshots[kind].add(line=self._line, ts=msg.ts, u=msg.u, previous_u=prev["u"])
             matches = None
+            continuous = kind == "opening" or (
+                kind == "restatement" and self._has_book and self._book_ok
+            )
+            if not continuous:
+                self.segment += 1
             if kind == "restatement" and self._has_book and self._book_ok:
                 matches = self.book.same_as(msg.bids, msg.asks)
                 if not matches:
@@ -200,6 +213,7 @@ class DayReconstructor:
             msg.u,
             msg.seq,
             valid,
+            self.segment,
             _flatten(self.levels, bid_p, bid_s) + _flatten(self.levels, ask_p, ask_s),
         )
 
@@ -209,6 +223,7 @@ class DayReconstructor:
             "messages": {**self.messages, "in_day": self.rows, **self.outside},
             "rows": self.rows,
             "rows_invalid": self.rows_invalid,
+            "segments": self.segment + 1,
             "first_ts": self.first,
             "last_ts": self.last,
             "violations": {k: v.as_dict() for k, v in self.violations.items()},

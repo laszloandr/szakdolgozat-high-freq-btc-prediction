@@ -22,8 +22,8 @@ def test_level_columns_have_stable_names_and_order():
         "ask_1_price",
         "ask_1_size",
     ]
-    assert book_schema(10).names[:5] == ["ts", "cts", "u", "seq", "valid"]
-    assert len(book_schema(10).names) == 45
+    assert book_schema(10).names[:6] == ["ts", "cts", "u", "seq", "valid", "segment"]
+    assert len(book_schema(10).names) == 46
 
 
 def test_convert_writes_sorted_full_precision_rows(tmp_path):
@@ -41,6 +41,7 @@ def test_convert_writes_sorted_full_precision_rows(tmp_path):
     assert df["bid_0_size"].to_list() == [1.0, 2.0, 3.0, 4.0]
     assert df["bid_9_price"][0] == 91.5 and df["ask_9_price"][0] == 110.0
     assert df["valid"].all()
+    assert df["segment"].dtype == pl.Int32 and df["segment"].to_list() == [0, 0, 0, 0]
     assert verify_day(out, expected_rows=4, levels=10) == []
 
 

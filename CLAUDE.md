@@ -84,7 +84,8 @@ The `hft run` pipeline has no real stages yet; they are added from phase 3 onwar
 ## Project rules
 
 - `ts` (Bybit push time) is the only clock; `cts` is informational (`docs/project/data-contract.md`).
-- Rows with `valid = false` are never used as inputs or labels.
+- Rows with `valid = false` are never used as inputs or labels; a window or horizon never crosses a
+  `segment` boundary (Bybit service restart or resync).
 - Normalisation statistics for day D come only from days before D (D1).
 - Labels come from raw Float64 mid over a time horizon. They never come from features (D2, D15).
 - Windows and horizons never span a gap (D3).

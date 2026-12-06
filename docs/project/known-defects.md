@@ -14,7 +14,7 @@ and this list had missed. The Phase column refers to `implementation-plan.md` §
 |---|---|---|---|---|
 | D1 | Normalisation looks ahead | critical | 3 | open |
 | D2 | Labels computed from z-scored prices | critical | 4 | open |
-| D3 | Windows and horizons ignore gaps and irregular sampling | high | 2, 5 | in progress (phase 2: per-day gap counts and a `valid` flag in the ingest; the mask and windows in phases 3 and 5) |
+| D3 | Windows and horizons ignore gaps and irregular sampling | high | 2, 5 | in progress (phase 2: per-day gap counts, a `segment` column and a `valid` flag in the ingest; the mask and windows in phases 3 and 5) |
 | D4 | No embargo; validation doubles as test | high | 5, 7 | open |
 | D5 | Label threshold was only ever applied to z-scores | high | 4 | open |
 | D6 | Backtest ignores costs, spread, latency | high | 8 | open |

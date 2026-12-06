@@ -2,7 +2,7 @@
 
 import pyarrow as pa
 
-KEY_COLUMNS = ("ts", "cts", "u", "seq", "valid")
+KEY_COLUMNS = ("ts", "cts", "u", "seq", "valid", "segment")
 
 
 def level_columns(levels: int) -> list[str]:
@@ -16,7 +16,7 @@ def level_columns(levels: int) -> list[str]:
 
 
 def book_schema(levels: int) -> pa.Schema:
-    """Timestamps as delivered (ms, UTC), update id, sequence number, validity, then the levels."""
+    """Timestamps as delivered (ms, UTC), update id, sequence number, validity, segment, levels."""
     stamp = pa.timestamp("ms", tz="UTC")
     return pa.schema(
         [
@@ -25,6 +25,7 @@ def book_schema(levels: int) -> pa.Schema:
             pa.field("u", pa.int64(), nullable=False),
             pa.field("seq", pa.int64(), nullable=False),
             pa.field("valid", pa.bool_(), nullable=False),
+            pa.field("segment", pa.int32(), nullable=False),
         ]
         + [pa.field(name, pa.float64()) for name in level_columns(levels)]
     )

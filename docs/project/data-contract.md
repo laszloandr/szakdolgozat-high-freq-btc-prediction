@@ -39,10 +39,11 @@ has been applied to the full 200-level book. Rows are sorted by time.
 | `u` | Int64 | Update id. +1 per delta; restarts at 1 after a Bybit service restart. |
 | `seq` | Int64 | Cross sequence; strictly increasing over deltas. |
 | `valid` | Boolean | False while the local book is not known to equal Bybit's (after a sequence violation, until the next snapshot). |
+| `segment` | Int32 | Continuity segment within the day, from 0. Grows by one at a Bybit service restart (`u = 1` snapshot), a resync snapshot, or the snapshot that restores the book after a violation. Not at time gaps. |
 | `bid_{i}_price`, `ask_{i}_price` | Float64 | `i` = 0..`levels`-1 (`levels` = 10 in the config), level 0 is best. Null if the side has fewer levels. |
 | `bid_{i}_size`, `ask_{i}_size` | Float64 | Base-asset quantity at that level. |
 
-- Column order: `ts, cts, u, seq, valid, bid_0_price, bid_0_size, …, bid_9_size, ask_0_price, …,
+- Column order: `ts, cts, u, seq, valid, segment, bid_0_price, bid_0_size, …, bid_9_size, ask_0_price, …,
   ask_9_size` (`hft.data.schema`).
 - Precision: prices (1 decimal) and sizes (up to 6 decimals) are parsed exactly and converted to
   float64 once; float64 holds every delivered value exactly as its nearest double, which round-trips
@@ -64,8 +65,8 @@ from config. Consumers get a boolean mask. The ingest already counts these gaps 
 idea (`ingest.gap_max_s`, 2 s; the largest normal step on the samples is 0.8 s, and Bybit service
 restarts leave about 3 s).
 
-- A window or a label horizon that spans a gap, or that contains a row with `valid = false`, is
-  invalid and is excluded from every dataset.
+- A window or a label horizon that spans a gap, crosses a `segment` boundary, or contains a row
+  with `valid = false`, is invalid and is excluded from every dataset.
 - Day boundaries are not gaps by themselves; a window may cross midnight if the data is continuous.
   **Open decision 6** (`implementation-plan.md`): confine windows and horizons to one UTC day instead.
 - No forward-fill or interpolation across gaps.

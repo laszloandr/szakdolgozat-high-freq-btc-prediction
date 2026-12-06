@@ -188,3 +188,50 @@ def test_restating_snapshot_is_compared_mid_day_too():
     _, s = replay(msgs)
     assert s["snapshots"]["restatement"]["count"] == 1
     assert s["checks"]["snapshot_mismatch"]["count"] == 1
+
+
+# --- segments: stretches of rows over which the book evolved continuously ---------------------
+
+
+def test_one_segment_on_a_clean_day_including_the_closing_snapshot():
+    rows, s = replay(good_day(n_deltas=3))
+    assert [r.segment for r in rows] == [0, 0, 0, 0]
+    assert s["segments"] == 1
+
+
+def test_service_restart_starts_a_new_segment():
+    msgs = [
+        snap(600, 10, BIDS10, ASKS10),
+        delta(800, 11),
+        snap(3900, 1, BIDS10, ASKS10),
+        delta(4000, 2),
+    ]
+    rows, s = replay(msgs)
+    assert [r.segment for r in rows] == [0, 0, 1, 1]
+    assert s["segments"] == 2
+
+
+def test_resync_snapshot_starts_a_new_segment():
+    msgs = [snap(600, 10, BIDS10, ASKS10), snap(800, 500, BIDS10, ASKS10), delta(1000, 501)]
+    rows, _ = replay(msgs)
+    assert [r.segment for r in rows] == [0, 1, 1]
+
+
+def test_snapshot_restoring_the_book_after_a_violation_starts_a_new_segment():
+    msgs = [
+        snap(600, 10, BIDS10, ASKS10),
+        delta(800, 11),
+        delta(1000, 13),  # u=12 missing
+        snap(1400, 13, BIDS10, ASKS10),  # same u, but the book was not known-good
+        delta(1600, 14),
+    ]
+    rows, s = replay(msgs)
+    assert [r.segment for r in rows] == [0, 0, 0, 1, 1]
+    assert [r.valid for r in rows] == [True, True, False, True, True]
+    assert s["segments"] == 2
+
+
+def test_rows_before_the_first_snapshot_form_their_own_segment():
+    msgs = [delta(100, 9), snap(600, 10, BIDS10, ASKS10), delta(800, 11)]
+    rows, _ = replay(msgs)
+    assert [r.segment for r in rows] == [0, 1, 1]

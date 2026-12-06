@@ -332,7 +332,7 @@ of them carried over.
 | `hft/data/bybit.py` | URL and file names of a day |
 | `hft/data/book.py` | Full book per side on exact fixed-point keys; snapshot, absolute-size deltas, top N |
 | `hft/data/reconstruct.py` | Replay in file order: one row per message inside the day, validity flag, sequence violations, integrity checks, snapshot kinds |
-| `hft/data/convert.py`, `verify.py`, `schema.py` | Streaming conversion to Parquet in row groups; re-open and verify; the 45-column schema |
+| `hft/data/convert.py`, `verify.py`, `schema.py` | Streaming conversion to Parquet in row groups; re-open and verify; the 46-column schema (with `valid` and `segment`) |
 | `hft/data/store.py` | Store layout and per-day JSON manifest |
 | `hft/data/cleanup.py` | Raw-file deletion only when provably safe; dry run; report of unlisted files |
 | `hft/data/ingest.py` | Download (atomic, MD5-checked, retries, bounded prefetch), the per-day loop, single components, report; every execution is a tracked run |

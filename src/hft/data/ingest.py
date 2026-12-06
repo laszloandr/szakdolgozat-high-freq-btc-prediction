@@ -246,6 +246,7 @@ def _process_day(
             status="done",
             rows=conv["rows"],
             rows_invalid=conv["rows_invalid"],
+            segments=conv["segments"],
             warnings=conv["warnings"],
             violations=sorted(conv["violations"]),
             cleanup=outcome.action,
@@ -253,10 +254,11 @@ def _process_day(
         )
         run.record["inputs"].append(_input_ref(rec))
         run.log.info(
-            "%s: %d rows (%d invalid), warnings %s, raw %s",
+            "%s: %d rows (%d invalid), %d segment(s), warnings %s, raw %s",
             day,
             conv["rows"],
             conv["rows_invalid"],
+            conv["segments"],
             conv["warnings"] or "none",
             outcome.action,
         )
@@ -464,7 +466,7 @@ def _component(
 
 def report_lines(store: Store) -> list[str]:
     """One line per configured day, from the manifests: phase status, rows and problems."""
-    lines = ["day         dl conv ver del  rows       invalid  notes"]
+    lines = ["day         dl conv ver del  rows       invalid  segments  notes"]
     for day in store.days():
         rec = store.load(day)
         if rec is None:
@@ -482,6 +484,7 @@ def report_lines(store: Store) -> list[str]:
             notes.append("violations: " + ",".join(sorted(conv["violations"])))
         lines.append(
             f"{day}  {marks}   {'x' if st['raw_deleted'] else '-'}  "
-            f"{conv.get('rows', ''):>9}  {conv.get('rows_invalid', ''):>8}  {'; '.join(notes)}"
+            f"{conv.get('rows', ''):>9}  {conv.get('rows_invalid', ''):>8}  "
+            f"{conv.get('segments', ''):>8}  {'; '.join(notes)}"
         )
     return lines

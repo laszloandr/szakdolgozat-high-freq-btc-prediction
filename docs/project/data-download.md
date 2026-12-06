@@ -91,6 +91,8 @@ until the next snapshot. They are `update_gap` (a delta's `u` is not the previou
 
 Snapshots are counted by kind: `opening`, `restatement`, `restart` (`u = 1`, Bybit's service
 restart after an outage; seen twice on 2026-12-03) and `resync`. Only restatements are compared.
+Every restart, resync, and snapshot that restores the book after a violation starts a new `segment`
+in the rows (the manifest records the number of segments); a window or horizon must not cross one.
 
 ## Manifest (`<store>/_manifest/YYYY-MM-DD.json`)
 

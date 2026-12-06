@@ -70,6 +70,7 @@ class _Batch:
             [r.u for r in rows],
             [r.seq for r in rows],
             [r.valid for r in rows],
+            [r.segment for r in rows],
         ]
         columns += [list(c) for c in zip(*(r.values for r in rows), strict=True)]
         return pa.Table.from_arrays(
