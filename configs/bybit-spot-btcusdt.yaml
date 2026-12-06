@@ -1,0 +1,35 @@
+# Bybit spot BTCUSDT order book: ingest of the full period (docs/project/data-download.md).
+# Every value here was chosen by the developer; change values here, never in code.
+run:
+  name: bybit-spot-btcusdt
+  seed: 0                       # unused by ingest; required by the run section
+  data_root: ~/hft-data         # Parquet days, manifests and run records
+  device: cpu
+
+ingest:
+  source: bybit
+  market: spot
+  symbol: BTCUSDT
+  source_depth: 200             # levels per side in the archive (file name ..._ob200)
+  start: 2025-05-01             # first day of May 2025 in the archive (2025-04-30 also exists)
+  end: 2026-12-04               # inclusive
+  raw_dir: ~/data/lob-raw       # where raw days are downloaded to, or saved by a browser
+  levels: 10                    # levels per side written to Parquet (40 values per row)
+  clock: ts                     # decision 2026-12-05: Bybit push time; cts is kept as a column
+  gap_max_s: 2.0                # decision 2026-12-05; observed max step 0.8 s
+  min_free_disk_gb: 100         # decision 2026-12-05: stop cleanly below this
+  delete_raw: true              # delete a raw day once its Parquet is verified
+  download:
+    base_url: https://quote-saver.bycsi.com/orderbook
+    workers: 2
+    max_raw_days: 3             # downloaded but unprocessed raw days on disk at most
+    retries: 5
+    backoff_s: 2.0              # doubled after each failed attempt
+    timeout_s: 120
+  checks:                       # warn: record and continue; fail: the day is not written
+    crossed_book: fail
+    thin_side: warn
+    nonpositive: fail
+    gap: warn
+    delete_missing: warn
+    snapshot_mismatch: fail

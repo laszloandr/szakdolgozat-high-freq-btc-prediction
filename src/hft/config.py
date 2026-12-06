@@ -10,11 +10,12 @@ import hashlib
 import json
 import os
 import re
+from datetime import date
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
 import yaml
-from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 
 class ConfigError(Exception):
@@ -42,8 +43,64 @@ class RunConfig(Section):
         return value.expanduser().absolute()
 
 
+Severity = Literal["warn", "fail"]
+
+
+class DownloadConfig(Section):
+    base_url: str
+    workers: int = Field(ge=1)
+    max_raw_days: int = Field(ge=1)
+    retries: int = Field(ge=0)
+    backoff_s: float = Field(gt=0)
+    timeout_s: float = Field(gt=0)
+
+
+class ChecksConfig(Section):
+    """Severity of each per-day integrity check (docs/project/data-download.md)."""
+
+    crossed_book: Severity
+    thin_side: Severity
+    nonpositive: Severity
+    gap: Severity
+    delete_missing: Severity
+    snapshot_mismatch: Severity
+
+
+class IngestConfig(Section):
+    """`hft ingest`: which order book days to fetch, how to rebuild them and where to keep them."""
+
+    source: Literal["bybit"]
+    market: Literal["spot"]
+    symbol: str
+    source_depth: int = Field(ge=1)
+    start: date
+    end: date
+    raw_dir: Path
+    levels: int = Field(ge=1)
+    clock: Literal["ts", "cts"]
+    gap_max_s: float = Field(gt=0)
+    min_free_disk_gb: float = Field(ge=0)
+    delete_raw: bool
+    download: DownloadConfig
+    checks: ChecksConfig
+
+    @field_validator("raw_dir")
+    @classmethod
+    def _absolute(cls, value: Path) -> Path:
+        return value.expanduser().absolute()
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Self:
+        if self.end < self.start:
+            raise ValueError(f"end {self.end} is before start {self.start}")
+        if self.levels > self.source_depth:
+            raise ValueError(f"levels {self.levels} exceed source_depth {self.source_depth}")
+        return self
+
+
 class Config(Section):
     run: RunConfig
+    ingest: IngestConfig | None = None
 
 
 _ENV_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
