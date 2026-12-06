@@ -19,16 +19,16 @@ and this list had missed. The Phase column refers to `implementation-plan.md` §
 | D5 | Label threshold was only ever applied to z-scores | high | 4 | open |
 | D6 | Backtest ignores costs, spread, latency | high | 8 | open |
 | D7 | Raw files overlap; `origin_time` unreliable | medium | 2 | open |
-| D8 | Import-time CUDA side effects and CUDA-only code paths | blocker on macOS | 1, 6 | open |
-| D9 | Duplicated and dead code, hard-coded paths | medium | 0, 1 | in progress (duplicate and nested directory removed in phase 0; paths from config in phase 1) |
-| D10 | No config, no seeds, no tests; docs and code disagree | medium | 1, 6, 7 | open |
-| D11 | Artefacts in git; plots embed every tick | medium | 0, 9 | in progress (artifacts untracked in phase 0; plots in phase 9) |
+| D8 | Import-time CUDA side effects and CUDA-only code paths | blocker on macOS | 1, 6 | in progress (phase 1: `hft.device`, import-silence and forbidden-pattern tests; DeepLOB forward pass in phase 6) |
+| D9 | Duplicated and dead code, hard-coded paths | medium | 0, 1 | in progress (phase 0: duplicate and nested directory removed; phase 1: all paths from `run.data_root`, acceptance test in `tests/test_hygiene.py`; the old root scripts keep their paths until they are moved) |
+| D10 | No config, no seeds, no tests; docs and code disagree | medium | 1, 6, 7 | in progress (phase 1: validated config, `set_seed`, tests; reproducibility acceptance test in phase 7) |
+| D11 | Artefacts in git; plots embed every tick | medium | 0, 9 | in progress (phase 0: artifacts untracked; phase 1: test that no tracked file exceeds 1 MB; plots in phase 9) |
 | D12 | Documentation describes a WSL/RAPIDS setup | low | 0, 10 | in progress (short README in phase 0) |
 | D13 | Validation round-trips through a temp parquet and couples to the training loader | medium | 7 | open |
 | D14 | Predictions are permuted in time and stamped one window early | critical | 7 | open |
 | D15 | float16 storage makes raw prices infinite | high | 3, 4 | open |
 | D16 | Evaluation parameters are not bound to the trained model | medium | 6, 7 | open |
-| D17 | Failures are swallowed and output looks complete | medium | 1 (rule), all | open |
+| D17 | Failures are swallowed and output looks complete | medium | 1 (rule), all | in progress (phase 1: runner records failures and writes no output; hygiene test forbids swallowed exceptions and global warning filters) |
 | D18 | Feature column layout is implicit | low | 3, 6 | open |
 
 Update the Status column (`open` → `in progress` → `done (<commit>)`) at the end of each phase.

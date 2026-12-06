@@ -1,9 +1,0 @@
-torch==2.7.1          
-pandas==2.3.0        
-numpy==2.3.0       
-matplotlib==3.10.3  
-seaborn==0.13.2       
-plotly==6.1.2         
-scikit-learn==1.7.0 
-pyarrow==20.0.0       # Arrow, Parquet I/O
-lakeapi==0.22.2       # Crypto-market adatok API

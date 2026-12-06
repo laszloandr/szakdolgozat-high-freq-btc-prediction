@@ -1,0 +1,47 @@
+[project]
+name = "hft"
+version = "0.1.0"
+description = "High-frequency BTC-USDT direction prediction from limit-order-book data"
+readme = "README.md"
+requires-python = ">=3.14,<3.15"
+# Dependencies are added in the phase that first uses them (docs/project/implementation-plan.md).
+dependencies = [
+    "numpy>=2.5",
+    "pydantic>=2.14",
+    "pyyaml>=6.0.4",
+    "torch>=2.15",
+]
+
+[project.scripts]
+hft = "hft.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2",
+    "ruff>=0.17",
+]
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv]
+# One machine: Apple Silicon. torch >= 2.12 ships macOS wheels for macOS 14+ only. Remove this line
+# when the project has to run on another platform (requirement D7 in local-pipeline-requirements.md).
+environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "slow: needs real data or long computation; excluded from the fast check",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+# Only the new package and its tests. The original root scripts are replaced phase by phase.
+include = ["src/**/*.py", "tests/**/*.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
