@@ -28,7 +28,7 @@ This project follows the lightweight data science framework in `.claude/` (see `
 |---|---|---|
 | Ingestion | built (phase 2) | `hft ingest`: Bybit archive, per day download → convert → verify → cleanup; full period ingested 2026-12-06 (583 days, ADR 0001) |
 | Quality validation | built in ingest (phase 2); gap mask planned | per-day integrity checks (warn/fail) and sequence validity; `hft.data.gaps` still to come |
-| Transformation | planned (phases 3–4) | causal per-day normalisation; labels from raw mid |
+| Transformation | planned (phases 3–4) | 200 ms as-of grid; causal per-day normalisation; labels from raw mid |
 | Algorithm execution | planned (phases 6–7) | `Forecaster` interface, baselines, DeepLOB |
 | Evaluation | planned (phases 7–8) | metrics per day; cost-aware backtest |
 | Analysis and visualisation | planned (phase 9) | reports built from run artifacts |
@@ -114,14 +114,18 @@ The `hft run` pipeline has no real stages yet; they are added from phase 3 onwar
 - `docs/project/adr/`: architecture decision records (0001: Bybit source and per-message store)
 - `docs/project/evaluation-protocol.md`: splits, labels, metrics, baselines, backtest rules
 - `docs/project/file-map.md`: which original file becomes which module
+- `docs/project/modelling-logic.md`: the whole target flow from order book to result, step by step
 
 ## Decisions that belong to the developer
 
 Open decisions are listed in `docs/project/implementation-plan.md` §6. Among them:
-- split dates and warm-up days (data range, data root, clock and ingest gap threshold were decided
-  on 2026-12-05);
-- horizon, threshold, window, depth and stride;
-- the DeepLOB input layout and LSTM dropout;
+- split dates and embargo (data range, data root, clock and ingest gap threshold were decided on
+  2026-12-05; grid 200 ms, `k` = 5, depth 10, window gap threshold 2 s, window 100, train stride 5 and
+  the per-level input layout on 2026-12-06);
+- horizon and threshold (from the phase-4 evidence);
+- `norm_scope`, `sigma_floor`; the `lob_relative` feature set and interval aggregates; horizon
+  candidates; decision-point sampling; window length and multi-scale input (decisions 14–20);
+- LSTM dropout;
 - batch size;
 - fee, latency and sizing;
 - MLflow;

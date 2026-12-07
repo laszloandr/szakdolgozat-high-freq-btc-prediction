@@ -5,9 +5,12 @@ Status:
 - Decisions 1–3 taken, plus the Python version from decision 7 (§6).
 - Phase 0 done (PR #1).
 - Phase 1 done (PR #2).
-- Phase 2 on branch `refactor/phase-2-bybit` (PR #3, open): the source changed from lakeapi
-  (Binance) to Bybit's archive; ingest built and tested; full period ingested on 2026-12-06
-  (`adr/0001-bybit-order-book-store.md`). `hft.data.gaps` moves to phase 3.
+- Phase 2 done (PR #3): the source changed from lakeapi (Binance) to Bybit's archive; ingest built
+  and tested; full period ingested on 2026-12-06 (`adr/0001-bybit-order-book-store.md`).
+  `hft.data.gaps` moves to phase 3.
+- Phase 3 being planned on branch `refactor/phase-3-features`. Decisions 7 (phase-3 values), 8 and 13
+  taken on 2026-12-06; proposals 14–20 recorded on 2026-12-07 (§6). The end-to-end description of the
+  target pipeline is `modelling-logic.md`.
 
 **Inputs.**
 - `discovery-report.md`: verified findings H1–H13 and N1–N20, at commit `490027e`.
@@ -177,8 +180,10 @@ src/hft/
     store.py       store layout, per-day manifest
     cleanup.py     safe raw-file deletion
     ingest.py      download, per-day loop, report (hft ingest)
-    gaps.py        per-day gap mask
+    gaps.py        per-day breaks and block ids (gap, segment, valid)
   features/
+    grid.py        as-of resampling to the 200 ms grid; interval aggregates (decision 17)
+    sets.py        feature sets: lob_zscore, lob_relative (decision 16)
     normalize.py   per-day sufficient statistics; causal z-score; feature cache writer
   labels/
     forward.py     raw-mid forward return over a duration -> {DOWN, FLAT, UP, invalid}
@@ -381,31 +386,47 @@ that replaces the code):
 ### Phase 3: Causal features
 **Goal.** Look-ahead-free normalised features in a per-day float32 cache. This closes D1, D15 and
 D18.
-**Depends on.** Phase 2 (store); decisions 13 (time base), 8 (layout) and 7 (k, depth). Builds
-`hft/data/gaps.py` (gap, `segment` and `valid` mask) as its first item.
+**Depends on.** Phase 2 (store). Decisions taken 2026-12-06: 13 (200 ms grid, state as of the end
+of each interval), 8 (per-level layout), 7 (`k` = 5, depth 10, window gap threshold 2 s). Still open
+for this phase: 14 (`norm_scope`), 15 (`sigma_floor`), 16 (`lob_relative`) and 17 (interval
+aggregates). Builds `hft/data/gaps.py` (gap, `segment` and `valid` mask) as its first item.
 **Moves.** `git mv II_preprocessing_normalize_data.py hft/features/normalize.py`, then rewrite.
 
 | Item | Action |
 |---|---|
-| `hft/data/gaps.py` | Per-day mask of positions where a window or horizon may not reach: step over the gap threshold, `segment` boundary, row with `valid = false` |
+| `hft/data/gaps.py` | Per row: a break before row `i+1` if `ts[i+1] − ts[i]` exceeds the gap threshold, if `segment` changes, or if a row has `valid = false`. From the breaks, a **block id** per row (a stretch with no break). On the grid, a point takes its as-of row's block, or −1 if it lies inside an over-threshold step or its as-of row is invalid. Nothing is filled. |
+| `hft/features/grid.py` | As-of resampling of one day to the grid (decision 13): grid points at `midnight + n × grid_ms`, from the first `ts` to the last; the value at `g` is the book after the last row with `ts ≤ g` (the last of equal `ts`). |
+| Interval aggregates (decision 17, if accepted) | Per grid interval `(g − grid, g]`: number of messages, and order flow imbalance (OFI) summed over the messages in the interval, computed on the per-message rows before resampling. Measure first whether the 200 ms / 100 ms push-grid switch shifts their distribution; report it in the stage's artifacts. |
+| Feature set `lob_zscore` | The DeepLOB paper's input: 4 × depth columns in the per-level layout `[ask_p, ask_s, bid_p, bid_s]`, every column z-scored with `stats_for(D)` |
+| Feature set `lob_relative` (decision 16, if accepted) | Level block in the same layout, with each price as its distance from the mid in ticks and each size as `log1p(size)`; plus per-step mid log return, level-1 imbalance, imbalance summed over levels, and the interval aggregates if accepted. The same causal z-score is applied on top. |
 | Real-data check (`slow` test) | Opens one stored day under `run.data_root` (skipped if absent): schema, `ts` non-decreasing, `valid`, `segment` non-decreasing from 0, gap mask agrees with the manifest's gap count |
-| Per-day sufficient statistics | count, sum and sum of squares per column, cached per day |
-| `stats_for(D)` | Merges days D−k…D−1 only; raises for warm-up days |
-| Feature writer | `features/<hash>/date=D/{X.npy float32, ts.npy int64, mid.npy float64 raw, meta.json}`; column order from config and asserted |
-| Stage | `features`, with a cache key per feature config and input day hashes |
+| Per-day sufficient statistics | count, mean and M2 (sum of squared deviations) per feature column, cached per day; merged with the pairwise (Chan) formula, which stays exact for prices near 10⁵ where sum and sum of squares lose precision |
+| `stats_for(D)` | Merges days D−k…D−1 only; raises for warm-up days and when one of those days is missing |
+| Feature writer | `cache/features/<key>/date=D/{X.npy float32, ts.npy int64 ns, mid.npy float64 raw, block.npy int32, meta.json}`; column names and order from config, asserted and written to `meta.json` |
+| Stage | `features`, with a cache key per feature config and input day identities (manifest raw sha256 and Parquet size); the feature set is part of the config, so each set has its own cache |
 
 **Risks.**
-- Sizes with zero variance in a window. Define the rule (for example a floor on σ) as config.
-- Feature cache size at depth 10 (40 float32 values per row):
-  - on a 200 ms grid: at most 432,000 rows, about 69 MB a day and about 40 GB for the period;
-  - per message: up to 861,000 rows, about 138 MB a day.
-  A size check runs before building (`data-contract.md`).
+- Columns with zero variance over the `k` statistic days. The floor on σ is config (decision 15).
+- Feature cache size on the 200 ms grid: at most 432,000 rows a day; 40 float32 columns are about
+  69 MB a day and about 40 GB for the period; `lob_relative` adds a few columns. A size check runs
+  before building (`data-contract.md`). 187 GB were free on 2026-12-06.
+- The interval aggregates may not be comparable across the push-grid switch (about 1 message per
+  interval before 2026-03-19, about 2 after). If the measurement shows a shift, they are left out or
+  normalised per period; that is the developer's call.
 
-**Acceptance.** These are the acceptance tests for D1:
+**Acceptance.** These are the acceptance tests for D1, plus the grid and feature-set tests:
 - Multiplying the prices of day 6 onward by 10 leaves the features of days ≤ 5 bit-identical.
+- Changing any row after grid point `g` leaves the features at `g` unchanged (every feature set).
 - The statistics equal a direct computation over D−k…D−1.
 - A warm-up day yields nothing or raises.
-- `mid.npy` is float64 and equals raw `(bid_0 + ask_0)/2` exactly.
+- `mid.npy` is float64 and equals raw `(bid_0 + ask_0)/2` of the as-of row exactly.
+- Grid: a hand-built message sequence gives the expected as-of row per grid point, including equal
+  `ts`, a message exactly at `g`, and no point before the first or after the last row.
+- Gaps: an over-threshold step, a `segment` change and an invalid row each start a new block; grid
+  points inside a gap get −1.
+- `lob_relative` before z-scoring: adding a constant to every price leaves the price-distance columns
+  unchanged; a hand-built book gives the expected ticks, `log1p` sizes and imbalances; a hand-built
+  message sequence gives the expected OFI and message count.
 - Column order matches the configured layout.
 - No `float16` anywhere.
 - The validity-reviewer agent signs off.
@@ -422,8 +443,8 @@ only, no windows) forward into this phase rather than reorder the phases.
 
 | Item | Action |
 |---|---|
-| `hft/labels/forward.py` | The future mid is that of the first row with `ts ≥ ts[j] + horizon`, within the same day and `segment`. Invalid (−1) if past the end of the day, across a gap or a `segment` boundary, or touching a row with `valid = false`. Classes by threshold. |
-| `hft/labels/evidence.py` | On train days: distribution of \|r\| at the horizon, class balance for candidate thresholds, median spread in return units. Written as JSON plus a small table in the stage's artifacts. |
+| `hft/labels/forward.py` | On the grid: the future mid is the raw mid at grid point `t + horizon`. Invalid (−1) if that point is past the end of the day or not in `t`'s block (gap, `segment` boundary, `valid = false`). Classes by threshold. |
+| `hft/labels/evidence.py` | On train days, for every candidate horizon (decision 18): distribution of \|r\|, share of exact zeros, class balance for candidate thresholds, median spread in return units, and the share of \|r\| above each configured cost level (for example one and two fees per side, decision 11). Written as JSON plus a small table in the stage's artifacts. |
 | Stage | `labels`, with a cache separate from features |
 | `datasets/splits.py` (minimal) | Date ranges from config; `days(split, allow_test=False)` |
 
@@ -433,8 +454,13 @@ only, no windows) forward into this phase rather than reorder the phases.
 - The old α = 0.002 moves to config unchanged (rule 5), with a comment that it was only ever applied
   to z-scores.
 
-**Risks.** If any reasonable threshold makes FLAT dominant, the task framing (three-class, this
-horizon) may need to change. That is a research decision, surfaced here and not made in code.
+**Risks.**
+- If any reasonable threshold makes FLAT dominant, the task framing (three-class, this horizon) may
+  need to change. That is a research decision, surfaced here and not made in code.
+- Short horizons move less than the fee. On sample days (2026-12-06) the median |r| was 0.5–2.1 bps
+  at 10 s and 1.9–5.6 bps at 60 s, against fees of the order of 10 bps per side. A horizon can give
+  good classification metrics and still no tradable edge; the evidence shows both so the choice is
+  made knowingly (decision 18).
 **Acceptance.** These are the acceptance tests for D2:
 - Labels are identical for two feature caches with different normalisation.
 - A hand-built path gives the right class just above and just below the threshold.
@@ -450,10 +476,11 @@ horizon) may need to change. That is a research decision, surfaced here and not 
 
 | Item | Action |
 |---|---|
-| `WindowDataset` | Index of valid end positions `j` per day: the window has no gap, no `segment` boundary and no row with `valid = false`; `y[j] ≠ −1`; stride on the index. `__getitem__` returns `(X[j−W+1:j+1], y[j], ts[j])` from memmap; never copies the whole array; never moves it to the device whole. |
+| `WindowDataset` | Index of valid end positions `j` per day: the whole window `j−W+1 … j` is in one block (≥ 0); `y[j] ≠ −1`; stride on the index. `__getitem__` returns `(X[j−W+1:j+1], y[j], ts[j])` from memmap; never copies the whole array; never moves it to the device whole. |
 | Embargo | Config validation rejects an embargo shorter than window + horizon + stride in time. Samples whose window or horizon touches the embargo are excluded. |
 | Test guard | `windows(Split.TEST)` raises without `allow_test` |
-| Train sampling | Shuffle inside train only, seeded; val and test sequential |
+| Train sampling | Shuffle inside train only, seeded; val and test sequential. With decision 19: train uses `stride` with a new random offset `0 … stride−1` per epoch, drawn from the run seed and the epoch number, so every valid point serves as a decision point over the epochs. |
+| Evaluation sampling | With decision 19: val, test and the backtest use every valid grid point (`stride = 1`), as a live system deciding every 200 ms would |
 
 **Risks.** Random access across many memmapped days can be slow on first touch. Measure before
 optimising (a per-epoch day-shuffle is the simple fallback).
@@ -461,6 +488,8 @@ optimising (a per-epoch day-shuffle is the simple fallback).
 - No window covers a synthetic 30 s hole.
 - Every window has strictly increasing timestamps.
 - Dataset length equals an independent count from the mask.
+- With per-epoch offsets, the union of `stride` consecutive epochs' indices equals the full valid
+  index, and the same seed gives the same offsets.
 - No train timestamp (window or horizon) falls in or after the embargo.
 - A test asserts that `allow_test=True` appears only in the `eval --final` path.
 - The validity-reviewer agent signs off.
@@ -478,6 +507,9 @@ the import-time prints and `time` calls.
 | `models/base.py` | `Forecaster` protocol (`fit`, `predict_proba`, `data_spec`, `save`/`load` carrying spec and config); `DataSpec` |
 | `models/baselines.py` | majority, stratified (seeded), persistence, imbalance_l1 (cut-offs tuned on val), per `evaluation-protocol.md` |
 | `models/deeplob.py` | Architecture as at `490027e`: Inception ratio `(0.2, 0.4, 0.3, 0.1)` moved to config unchanged (rule 5; the README value differs); LSTM dropout per decision 9; corrected shape comments; float32 |
+| Check against the paper | Compare `deeplob.py` with the DeepLOB paper (Zhang, Zohren and Roberts, 2019) layer by layer. The paper's convolution blocks appear to include temporal (4 × 1) convolutions that the code at `490027e` lacks; confirm from the paper and record any difference in `known-defects.md` as an open finding for the developer, not a silent fix |
+| Non-level inputs (decision 16) | `lob_relative` has per-step columns that are not book levels (mid return, imbalances, interval aggregates). The 1 × 2 convolutions assume the level layout, so those columns bypass the convolution block and are concatenated to the Inception output per time step, before the LSTM. `DataSpec` names both groups. |
+| Multi-scale input (decision 20, if accepted) | An optional second, coarse branch (for example 1 s aggregates over the last minutes) whose summary is concatenated before the head. Built only after the single-scale DeepLOB has a val result to compare against. |
 
 **Risks.**
 - MPS support and speed for LSTM and Conv2d at this size are untested. CPU fallback through
@@ -510,6 +542,8 @@ metrics twice is what produced the duplicated sklearn and GPU code in the old re
 | `eval/metrics.py` | Class distribution, confusion matrix, per-class P/R/F1, macro F1, directional F1, MCC, log-loss; per day, then mean ± std across days; baselines in the same table |
 | `eval --final` | The only `allow_test=True` call; appends to `docs/test-log.md`, which this phase creates (header only) |
 | Config binding | Eval loads the training run's `DataSpec` and label config; a mismatch raises |
+| Window length (decision 20) | `W = 100` is the paper's value, not a measured one. Candidate lengths are a config list; each is a separate training run compared on val only, with `hft runs diff`. The test split plays no part. |
+| Feature-set comparison (decision 16) | DeepLOB is trained once per feature set with everything else equal; both appear in the same val table next to the baselines |
 
 **Risks.** Wall-clock time on a laptop is unknown. Measure throughput on one real day before choosing
 the epoch budget. Resume is equivalent, not bit-identical (accepted shortfall O5).
@@ -619,13 +653,20 @@ Recommendations are marked. Values are never chosen in code (`.claude/rules/conf
 | 4 | Forensic check of the old trading result | A permutation test on the existing March predictions file, outside the refactor, to quantify N1 for the thesis text. Cheap if the file is available locally; needs the user's data. **Optional; the user decides whether the thesis needs it.** |
 | 5 | MLflow | **Defer (recommended);** `hft runs diff` covers comparison. Or adopt it in P7 as an addition to the run record. |
 | 6 | Windows inside one UTC day | **Yes (recommended):** about 0.04 % sample loss, much simpler. Or cross midnight as `data-contract.md` allows, at the cost of cross-day stitching logic. |
-| 7 | Data and label values | **Decided 2026-12-05:** Python 3.14; data root `~/hft-data`; data range 2025-05-01 → 2026-12-04 (Bybit spot); clock `ts`; ingest gap threshold 2 s; 10 levels stored. Still open: split dates; warm-up `k` (old value 5 days); gap threshold for windows; horizon duration; window ticks; depth used by the model; stride; embargo. The old values (100 ticks ≈ 15 s, window 100, stride 5) came from Binance data at ~6.3 rows/s; Bybit delivers 5 or 10 rows/s depending on the period, so they need recalibrating. The threshold is set after the P4 evidence. |
-| 8 | DeepLOB input layout (N13) | **Per level `[ask_p, ask_s, bid_p, bid_s]`, as the original DeepLOB paper and its 1×2 stride-2 convolutions assume (recommended).** Or keep the current all-bids-then-all-asks block, which pairs adjacent same-side levels in the second convolution. |
+| 7 | Data and label values | **Decided 2026-12-05:** Python 3.14; data root `~/hft-data`; data range 2025-05-01 → 2026-12-04 (Bybit spot); clock `ts`; ingest gap threshold 2 s; 10 levels stored. **Decided 2026-12-06:** warm-up `k` = 5 days; depth used by the model 10; gap threshold for windows and horizons 2 s; window `W` = 100 grid steps (20 s on the 200 ms grid); training stride 5 (1 s); the horizon is set at the P4 gate from the evidence. Evidence (sample days and all 583 days): steps over 2 s are 218 on 90 days (0.24 h in total), steps over 1 s are 41,269 on 371 days and are quiet, unchanged books rather than outages, so 1 s would discard valid data. Still open: split dates; embargo; horizon; threshold. |
+| 8 | DeepLOB input layout (N13) | **Decided 2026-12-06: per level `[ask_p, ask_s, bid_p, bid_s]`**, as the 1×2 stride-2 convolutions assume: the first pairs price with size, the second ask with bid at the same level. The rejected all-bids-then-all-asks block paired adjacent same-side levels in the second convolution. |
 | 9 | LSTM dropout | None (the current effective behaviour), or real dropout on the LSTM output with a value from config. |
 | 10 | Batch size | **Batch 1,024, mean loss, no accumulation, lr 1e-3 (recommended).** This is what effectively ran: AdamW's update barely changes when the loss is summed rather than averaged. Or another value, chosen by the user. |
 | 11 | Backtest values | Fee per side, latency, position sizing, streak length. The config refuses zeros unless the run is marked a diagnostic. |
-| 12 | Trades source | Defer until a model needs traded volume. The order book archive has no trades; a second source would be needed. |
-| 13 | Time base for features and labels (phase 3) | The push grid is 200 ms through 2026-03-18 and 100 ms from 2026-03-19, with quiet intervals skipped. **Resample every day to one fixed grid of 200 ms or coarser, taking the book as of the end of each interval (recommended):** the 100 ms data contains every 200 ms state, so the whole period becomes homogeneous and a window of N steps is always N × grid. Or keep per-message rows and define windows and horizons in time only. Or restrict the period to one side of the switch. |
+| 12 | Trades source | Defer until a model needs traded volume. The order book archive has no trades; a second source would be needed. Traded volume and the aggressor side are among the strongest short-term signals, so this is the largest remaining source of information. Whether Bybit's public archive has spot trades for the whole period is unverified; checking it is a small task the developer can ask for. A new source means a new ADR and an ingest extension. |
+| 13 | Time base for features and labels (phase 3) | **Decided 2026-12-06: one fixed 200 ms grid for every day; the value at grid point `g` is the book after the last row with `ts ≤ g`.** Evidence: 87.5–99.9 % of 200 ms intervals contain a row on the sample days, while a 100 ms grid is only about half filled before 2026-03-19. The 100 ms data contains every 200 ms state, so the period is homogeneous and a window of N steps is always N × 200 ms. Rejected: per-message rows with time-only windows (a fixed row count would mean different durations), and restricting the period to one side of the switch. |
+| 14 | `norm_scope` (phase 3) | Statistics per column (40 mean/std pairs) or per kind (one pair for all prices, one for all sizes). **Per kind (recommended) for `lob_zscore`:** the levels keep their order and the spread its sign after scaling. For `lob_relative` it matters little, because its columns are already on comparable, stable scales. |
+| 15 | `sigma_floor` (phase 3) | A lower bound on σ so that a constant column cannot divide by zero. A safeguard only: no zero variance is expected on real data. The developer sets the value. |
+| 16 | Feature set `lob_relative` (phases 3, 6, 7) | **Add it next to `lob_zscore` (recommended).** z-scoring raw prices hides the book's shape: with BTC at 60,000 $, a 5-day mean of 61,000 $ and a σ of 2,000 $, all 20 prices are about −0.5 and one tick (0.1 $) is about 0.00005. The 10 levels span 47–62 ticks, and the mid's within-day σ was 489–1,405 $ on the sample days. `lob_relative` expresses prices as distance from the mid in ticks, sizes as `log1p` (level-0 median about 1.2 BTC, level 9 about 0.013 BTC, long tail), and adds the mid's log return and imbalances. DeepLOB is trained on each set with everything else equal; the comparison is itself a result. Or keep `lob_zscore` only, as in the paper. |
+| 17 | Interval aggregates (phase 3) | **Add the message count and the summed OFI per grid interval (recommended, after a measurement).** The end-of-interval state drops the messages in between: half of them after 2026-03-19, and the best-level size changes in about half of all messages. Caveat: an interval holds about one message before the switch and about two after, so the measurement must show the distributions are comparable before the columns are used. Or keep the end-of-interval state only. |
+| 18 | Horizon candidates for the P4 evidence | **5 s up to 15 min (recommended)**, with the costs in the same units. Median \|r\| on the sample days: 0.5–2.1 bps at 10 s, 1.9–5.6 bps at 60 s; spread about 0.01 bps; fees of the order of 10 bps per side (decision 11). Short horizons are easier to classify but move less than the fee. The developer picks the horizon from the evidence. Or the original short range only (seconds). |
+| 19 | Decision-point sampling (phase 5) | **Training: `stride` with a new seeded random offset per epoch; val, test and backtest: every valid grid point (recommended).** Neighbouring decision points share 99 of 100 window rows and almost all of the horizon, so a fixed stride loses little per epoch, and the moving offset lets every point serve over the epochs. Evaluating every point matches a live system that decides every 200 ms. Or a fixed stride everywhere, as in the original code. |
+| 20 | Window length and multi-scale input (phases 6–7) | **`W` = 100 now (decided); compare other lengths on val later, and consider a coarse second branch (for example 1 s aggregates over the last minutes) only after the single-scale model has a val result (recommended).** 20 s of history captures the fast order book signals but not the slower context (volatility regime, trend). Or keep the single 20 s window throughout. |
 
 ---
 

@@ -32,8 +32,22 @@ y    = UP if r > +threshold, DOWN if r < -threshold, else FLAT
 - The threshold may be a fixed number or a causal quantity (for example a multiple of trailing spread
   or volatility). Which, and its value, is config.
 - Anything that helps choose the threshold is computed on the **train split only**.
-- When asked to propose label values, deliver evidence (distribution of `|r|` at the horizon, class
-  balance per candidate, spread in the same units) and let the user set the config.
+- When asked to propose label values, deliver evidence (distribution of `|r|` at the horizon, share
+  of exact zeros, class balance per candidate, spread in the same units) and let the user set the
+  config.
+- The evidence covers every candidate horizon in config. Recommended range (decision 18): 5 s to
+  15 min. It also shows the share of `|r|` above each configured cost level (for example one and two
+  fees per side), because a horizon can be easy to classify and still move less than the fee. Median
+  `|r|` on sample days: 0.5–2.1 bps at 10 s, 1.9–5.6 bps at 60 s; fees are of the order of 10 bps per
+  side (decision 11).
+
+## Decision points
+
+- A decision point is a grid point `t` with a valid sample (window and horizon in one block).
+- Training may subsample decision points with a stride; with decision 19 the offset changes per
+  epoch (seeded), so every point is used over the epochs.
+- val, test and the backtest use **every** valid decision point (decision 19), as a live system
+  deciding every grid step would. Metrics and P&L are computed on that full set.
 
 ## Metrics
 
@@ -51,7 +65,13 @@ use the across-day spread.
 
 ## Baselines
 
-Every report shows these next to the model, evaluated on the same samples. Each is a `Forecaster`.
+Every report shows these next to the model, evaluated on the same samples. Each is a separate
+`Forecaster`, not part of DeepLOB: deliberately trivial predictors that show what can be achieved
+without learning anything. If 70 % of the samples are FLAT, `majority` scores 70 % accuracy without
+looking at the data, so a model at 71 % has learned almost nothing.
+
+When DeepLOB is trained on more than one feature set (decision 16), each version is a row of the same
+table.
 
 | Baseline | Rule |
 |---|---|
