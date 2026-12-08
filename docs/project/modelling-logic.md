@@ -113,7 +113,7 @@ Short definitions; the sections below give the details. Units in brackets.
 | baseline | A trivial predictor (`majority`, `stratified`, `persistence`, `imbalance_l1`) that DeepLOB must beat. |
 | E0 … E7 | The ablation sequence: one input change at a time (section 9.1). |
 | R1 | Experiment: train on both regimes or on the 100 ms regime only. |
-| σ floor | (see Normalisation) For each model auxiliary column, a fraction of its smallest train rolling σ; never binds on train. |
+| σ floor | (see Normalisation) For each model auxiliary column, half of its smallest train rolling σ; never binds on train. |
 | directional F1 | Mean of the UP and DOWN F1 scores; the selection metric (decision 24). |
 | block bootstrap | Resampling whole runs of days to get a confidence interval that respects dependence between days. |
 | seed | The number that fixes random initialisation and shuffling; 5 per configuration. |
@@ -353,13 +353,13 @@ the price columns and of the size columns does.
   (ask_9 > … > ask_0 > bid_0 > … > bid_9) and the distances between levels keep their ratios. Per
   column would shift every level to mean 0 separately and erase the ladder. Auxiliary columns get one
   pair each: they are different quantities.
-- **Zero or near-zero std (decided, decision 15; the floor values are open).** A zero std is a data error only for the raw book:
+- **Zero or near-zero std (decided, decision 15).** A zero std is a data error only for the raw book:
   pooled over 20 prices or 20 sizes and 5 days it cannot be 0 unless the data is broken, so the stage
   fails. An auxiliary column can legitimately be (nearly) constant, for example `update_count` with
   perfectly regular publication or `book_age_ms` with messages exactly on the grid. It is scaled by
-  `max(std, sigma_floor[col])` (not added: the floor only replaces a smaller std). The floor is a
-  fraction, set by the developer, of the column's smallest 5-day rolling std on train days (decided
-  2026-12-08), so it never binds on train; the fraction itself is open. The floors are chosen from **train
+  `max(std, sigma_floor[col])` (not added: the floor only replaces a smaller std). The floor is half
+  of the column's smallest 5-day rolling std on train days (decided 2026-12-08), so it never binds
+  on train. On the full-period run (train days) this gives `mid_return` 5.6·10⁻⁶, `obi_l1` 0.250, `obi_l10` 0.176, `net_ofi` 0.088 BTC and `absolute_ofi_sum` 0.078 BTC. The floors are chosen from **train
   days only**, so no val or test information enters the normalisation. A day on which a floor binds is
   recorded, not hidden.
 - **Storage (decided, decision 23).** Stored per day: one un-normalised, representation-independent

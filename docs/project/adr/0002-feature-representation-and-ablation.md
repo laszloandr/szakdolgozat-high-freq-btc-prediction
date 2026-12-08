@@ -224,11 +224,17 @@ so.
     - So the days 2026-03-19 … 03-23 are not made warm-up again, and nothing is rescaled. The
       developer first chose both on 2026-12-08, then withdrew them once `update_count` and
       `book_age_ms` were removed from the model inputs (A16).
-18. **σ floor values (decision 15, 2026-12-08): a fraction of the train minimum.** For each model
-    auxiliary column, the floor is a fixed fraction of the smallest 5-day rolling σ of that column on
-    train days. It is computed once from the feature report and written into config as a number per
-    column. The floor is applied as `max(σ, floor)`, so it never binds on train. **Open:** the value
-    of the fraction (one number for all five columns).
+18. **σ floor values (decision 15, 2026-12-08): half the train minimum.**
+    - For each model auxiliary column, the floor is **0.5 ×** the smallest 5-day rolling σ of that
+      column on train days.
+    - It is computed once from the feature report and written into config as a number per column.
+    - It is applied as `max(σ, floor)`, not added, so it never binds on train. On val and test it
+      binds only when the rolling σ falls below half the smallest train value. Even then the
+      denominator stays at least half the train minimum, so a z-score is at most twice what the train
+      minimum itself would give.
+    - On the full-period run (train days) this gives `mid_return` 5.6·10⁻⁶, `obi_l1` 0.250, `obi_l10` 0.176, `net_ofi` 0.088 BTC and `absolute_ofi_sum` 0.078 BTC.
+    - The developer first considered the train minimum itself and chose half, so that genuinely calm
+      periods are still scaled by their own σ.
 
 ## B. Requirements of 2026-12-07 (developer)
 
@@ -334,7 +340,6 @@ features end up in the final model is decided by the experiments in B8.
 
 | # | Decision | What it is |
 |---|---|---|
-| 15 | the fraction of the train-minimum rolling σ used as the floor | A18 |
 | 24 | margin, confidence level and block length of the retention rule | A14; asked in the E0 plan |
 | — | horizon, threshold, fees, latency, sizing, batch size, LSTM dropout | unchanged from the plan |
 
