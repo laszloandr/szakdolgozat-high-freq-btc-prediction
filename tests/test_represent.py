@@ -3,7 +3,14 @@
 import numpy as np
 import pytest
 
-from hft.features.represent import AUX_COLUMNS, aux_column, level_block, mid_half_ticks
+from hft.features.represent import (
+    AUX_COLUMNS,
+    DIAGNOSTIC_AUX,
+    MODEL_AUX,
+    aux_column,
+    level_block,
+    mid_half_ticks,
+)
 
 SCALE = 10  # tick 0.1
 
@@ -112,3 +119,9 @@ def test_schema_order():
         "update_count",
         "book_age_ms",
     )
+
+
+def test_regime_dependent_columns_are_never_model_inputs():
+    assert DIAGNOSTIC_AUX == ("update_count", "book_age_ms")
+    assert MODEL_AUX == ("mid_return", "obi_l1", "obi_l10", "net_ofi", "absolute_ofi_sum")
+    assert set(MODEL_AUX) | set(DIAGNOSTIC_AUX) == set(AUX_COLUMNS)

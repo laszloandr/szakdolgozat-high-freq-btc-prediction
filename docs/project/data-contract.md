@@ -123,15 +123,18 @@ Per grid interval `(g − grid_ms, g]`, using the messages of `g`'s block only:
 | `net_ofi` | sum of `OFI[n]` |
 | `absolute_ofi_sum` | sum of `abs(OFI[n])` |
 | `update_count` | number of messages, including those that change only levels below the top 10 (22–23 % of messages on the measured days). Observed publication activity, not the number of market events (decision 2026-12-08). |
-| `book_age_ms` | `g` minus the `ts` of the as-of message (a diagnostic first) |
+| `book_age_ms` | `g` minus the `ts` of the as-of message |
+
+`update_count` and `book_age_ms` are diagnostics only, never model inputs (ADR 0002 A16). They encode the
+publication regime.
 
 - Inside a block, an interval with no message is an observation. Bybit skips an interval only when
   the book did not change, so the count is 0, both OFI sums are 0 and the age grows.
 - A grid point outside a block, or the first of a block (decision 22), has block −1. Its aggregates
   are never used and never stand in as zeros.
 - Comparability across the 2026-03-19 publication switch (about 1 message per interval before it,
-  about 2 after) is measured on train days before any aggregate is used as a model input
-  (decision 21).
+  about 2 after) was measured on train days. Only `update_count` and `book_age_ms` shift, and
+  both are diagnostics only (decision 21, ADR 0002 A16–A17).
 
 **Full period as ingested (2026-12-06; per-day manifests):**
 - 583 of 583 days verified, 22.3 GB.
@@ -285,7 +288,10 @@ Auxiliary columns, schema order:
 | `mid_return` | `mid[j] / mid[j−1] − 1` between neighbouring grid points of one block, from Float64 mid |
 | `obi_l1` | `(bid_0_size − ask_0_size) / (bid_0_size + ask_0_size)`, raw sizes |
 | `obi_l10` | the same with sizes summed over levels 0 … depth−1 |
-| `net_ofi`, `absolute_ofi_sum`, `update_count`, `book_age_ms` | see "Per-message OFI and interval aggregates" |
+| `net_ofi`, `absolute_ofi_sum` | see "Per-message OFI and interval aggregates" |
+
+The model's auxiliary columns are these five. `update_count` and `book_age_ms` are stored and have
+statistics for the feature report, but are never model inputs (ADR 0002 A16).
 
 - `mid` is the raw `(bid_0_price + ask_0_price) / 2` of the as-of row, computed from the level-0
   ticks, the same as for the labels.
@@ -319,8 +325,8 @@ Auxiliary columns, schema order:
 - These are causal online statistics: day D uses only the inputs of days before D, as a live system
   would. They are not fitted on a split, so they run on every day, val and test included
   (`.claude/rules/data-separation.md`).
-- The days 2026-03-19 … 03-23 are normalised with statistics that span the publication switch
-  (decision 21).
+- The days 2026-03-19 … 03-23 are normalised with statistics that span the publication switch.
+  For the model's inputs this needs no special handling (decision 21, ADR 0002 A17).
 
 ## Labels (`hft.labels`)
 

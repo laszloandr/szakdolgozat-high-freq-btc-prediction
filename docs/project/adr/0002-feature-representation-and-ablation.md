@@ -1,7 +1,7 @@
 # ADR 0002: Time grid, causal normalisation, input representations and the ablation framework
 
 - **Status:** partly accepted, 2026-12-08.
-  - Section A: decided by the developer: items 1–5 on 2026-12-06, item 6 on 2026-12-07, items 7–15
+  - Section A: decided by the developer: items 1–5 on 2026-12-06, item 6 on 2026-12-07, items 7–17
     on 2026-12-08.
   - Section B: the developer's requirements of 2026-12-07.
   - Section C: proposals and experiments that still need the developer's approval.
@@ -168,8 +168,8 @@ so.
       (`raw` + `mid_return`) if `raw` wins E0–E2.
     - **Still open (values):** the margin, the confidence level and the bootstrap block length.
     - **Budget:** 5 seeds × up to 10 experiments, plus removal checks and the R1 arms, is roughly
-      70 training runs. The time per run is measured in phase 7 before the sequence starts. The
-      developer starts the long runs.
+      70 training runs; with E8 and E9 dropped (A16) about 60. The time per run is measured in
+      phase 7 before the sequence starts. The developer starts the long runs.
 15. **Reference architecture (decision 25, 2026-12-08): the paper's temporal 4×1 convolutions are
     restored.** The developer decided this after the check below, before E0, and it stays fixed
     through the ablation.
@@ -199,6 +199,35 @@ so.
       developer).
     - Training settings are not part of this decision. They stay as in decisions 9 and 10 and are
       held fixed across the ablation. The paper's values are recorded here for reference only.
+
+16. **`update_count` and `book_age_ms` are diagnostics, not model inputs (2026-12-08).** They stay in
+    the cache and the feature report for data exploration (publication density, staleness).
+    - Evidence from the full-period run, train days only:
+      - in the 200 ms regime `update_count` is almost constant (mean 0.995, rolling σ down to 0.017);
+      - `book_age_ms` mostly reflects Bybit's push phase (per-day medians of 84, 170, 171, 31, 11 ms,
+        jumping at restarts);
+      - both encode the publication regime: on the switch day the normalised `update_count` shifts
+        by +7.4σ, decaying to 0 over five days.
+    - The model's auxiliary columns are therefore `mid_return`, `obi_l1`, `obi_l10`, `net_ofi` and
+      `absolute_ofi_sum` (K ≤ 5). Experiments E8 and E9 are dropped; the ablation ends at E7.
+    - This narrows B4 and B7: the two columns are still computed, but never as model inputs.
+17. **Decision 21, regime handling (2026-12-08): no special handling.**
+    - The switch is a Bybit service restart at 2026-03-19 06:59:30.958 UTC: a 6 s gap and a new
+      segment, so no grid interval spans it.
+    - On train days around the switch, the five model auxiliary columns and the level block show no
+      shift beyond ordinary day-to-day variation:
+      - the normalised mean shift is within ±0.07σ for `mid_return`, both OBIs, `net_ofi`, ticks
+        and `log1p` sizes, and within ±0.37σ for `absolute_ofi_sum`, the same range as on ordinary
+        days;
+      - σ ratios of 0.6–1.7 also occur well after the switch.
+    - So the days 2026-03-19 … 03-23 are not made warm-up again, and nothing is rescaled. The
+      developer first chose both on 2026-12-08, then withdrew them once `update_count` and
+      `book_age_ms` were removed from the model inputs (A16).
+18. **σ floor values (decision 15, 2026-12-08): a fraction of the train minimum.** For each model
+    auxiliary column, the floor is a fixed fraction of the smallest 5-day rolling σ of that column on
+    train days. It is computed once from the feature report and written into config as a number per
+    column. The floor is applied as `max(σ, floor)`, so it never binds on train. **Open:** the value
+    of the fraction (one number for all five columns).
 
 ## B. Requirements of 2026-12-07 (developer)
 
@@ -263,7 +292,7 @@ features end up in the final model is decided by the experiments in B8.
    - With `K = 0` the network is the original. Otherwise only the LSTM input width changes, by `K`
      inputs, that is `4 × hidden × K` weights.
    - One implementation, configured; no per-experiment copies.
-8. **Controlled ablation.** The experiments are E0–E9 (`evaluation-protocol.md`). Each is compared
+8. **Controlled ablation.** The experiments are E0–E7 (E8 and E9 dropped, A16) (`evaluation-protocol.md`). Each is compared
    with its immediate reference, and a feature is kept only if val justifies it.
 
    Held identical between experiments:
@@ -281,27 +310,20 @@ features end up in the final model is decided by the experiments in B8.
    - Every modelling comparison between the regimes, and every scaling statistic, comes from train
      days. Feature selection, rescaling, normalisation and σ floors are among them. The choices are
      judged on val, and the test period informs none of them (`.claude/rules/data-separation.md`).
-   - `book_age_ms` is a diagnostic first.
+   - `book_age_ms` is a diagnostic first; on 2026-12-08 both it and `update_count` became
+     diagnostics only (A16).
 10. **Everything is configurable.** Each representation and auxiliary feature is selected in the
     `features` config. The column order is a fixed schema written to `meta.json`. Every experiment
     records its full feature config.
 11. **Split design.** The split dates are chosen so that train contains both regimes, and val and test
     lie in the 100 ms regime, preferably. The dates themselves are the developer's values (set in A12).
-    Decision 21 is finalised after the split dates are set.
+    Decision 21 was decided after the split dates (A17).
 
 ## C. Proposed: needs the developer's approval
 
-1. **Regime handling (decision 21).**
-   - The split dates are set (A12). The evidence comes from train days only.
-   - Measure first.
-   - The statistics of the five days after 2026-03-19 mix the two regimes. Options:
-     - use those days without special handling;
-     - make them warm-up again;
-     - express `update_count` as a share of the interval's publication capacity (1 message before
-       the switch, 2 after).
-2. **Training-period experiment (R1, proposed by the developer).**
-   - Train on both regimes (452 days), or on the 100 ms regime only (2026-03-24 – 07-31, 130 days after
-     a warm-up of 2026-03-19 – 03-23), with identical val days and everything else equal.
+1. **Training-period experiment (R1, proposed by the developer).**
+   - Train on both regimes (452 days), or on the 100 ms regime only (2026-03-20 – 07-31, 134 days;
+     the normalisation is unchanged, A17), with identical val days and everything else equal.
    - It shows whether the older data adds predictive value or a harmful distribution shift.
    - Caveat: the 100 ms-only arm also has fewer training days, so the regime effect and the data-size
      effect are confounded. An optional third arm separates them: both regimes, subsampled to the same
@@ -311,8 +333,7 @@ features end up in the final model is decided by the experiments in B8.
 
 | # | Decision | What it is |
 |---|---|---|
-| 15 | σ floor values per auxiliary column | the rule is decided (A8); the values follow the phase-3 report on train days |
-| 21 | see C | |
+| 15 | the fraction of the train-minimum rolling σ used as the floor | A18 |
 | 24 | margin, confidence level and block length of the retention rule | A14 |
 | — | horizon, threshold, fees, latency, sizing, batch size, LSTM dropout | unchanged from the plan |
 

@@ -138,16 +138,17 @@ Decided so far:
 - on 2026-12-08:
   - the splits: train to 2026-07-31, val 08-02 – 09-30, test 10-02 – 12-04, one embargo day each;
   - the zero-σ rule, the edge rule and the feature storage (ADR 0002 A7–A12);
+  - `update_count` and `book_age_ms` as diagnostics only; no special regime handling (21); σ floors
+    as a fraction of the train-minimum rolling σ (ADR 0002 A16–A18);
   - windows inside one UTC day (6), the ablation protocol with directional F1 and 5 seeds (24), and
     the paper's DeepLOB with its temporal 4×1 convolutions, 16 filters and three-branch
     Inception (25, 25a) (ADR 0002 A13–A15).
 
 Still open:
-- the σ floor values, from train days;
 - horizon and threshold, from the phase-4 evidence;
 - horizon candidates, decision-point sampling, window length and multi-scale input (18–20);
-- regime handling (21); margin, confidence level and block length of the ablation's retention
-  rule (24);
+- the σ floor fraction (15); margin, confidence level and block length of the ablation's
+  retention rule (24);
 - LSTM dropout, batch size;
 - fee, latency and sizing;
 - MLflow;

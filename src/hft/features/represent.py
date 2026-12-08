@@ -7,7 +7,8 @@ by the dataset, so that the two can never disagree. Nothing here looks at anothe
 - Level block, decision-8 layout `[ask_p, ask_s, bid_p, bid_s]` per level:
   - price `raw` (the price), `ticks` (`(price - mid) / tick`), `bps` (`(price / mid - 1) * 1e4`);
   - volume `raw` (base-asset size) or `log1p` (`log(1 + size)`).
-- Auxiliary columns, in schema order `AUX_COLUMNS`; OBI always from raw sizes.
+- Auxiliary columns, in schema order `AUX_COLUMNS`; OBI always from raw sizes. Only `MODEL_AUX`
+  may be a model input; `DIAGNOSTIC_AUX` serve the feature report.
 """
 
 from collections.abc import Mapping
@@ -19,6 +20,9 @@ VOLUME_REPRS = ("raw", "log1p")
 DERIVED_AUX = ("mid_return", "obi_l1", "obi_l10")
 STORED_AUX = ("net_ofi", "absolute_ofi_sum", "update_count", "book_age_ms")
 AUX_COLUMNS = DERIVED_AUX + STORED_AUX
+# Diagnostics only, never model inputs: they encode Bybit's publication regime (ADR 0002 A16).
+DIAGNOSTIC_AUX = ("update_count", "book_age_ms")
+MODEL_AUX = tuple(c for c in AUX_COLUMNS if c not in DIAGNOSTIC_AUX)
 
 
 def mid_half_ticks(price: np.ndarray) -> np.ndarray:

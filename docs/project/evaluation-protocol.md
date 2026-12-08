@@ -120,8 +120,9 @@ changes one setting against its reference:
 | E5 | selected | `log1p` | + `obi_l1`, `obi_l10` | E4 |
 | E6 | selected | `log1p` | + `net_ofi` | E5 |
 | E7 | selected | `log1p` | + `absolute_ofi_sum` | E6 |
-| E8 | selected | `log1p` | + `update_count` | E7 |
-| E9 | selected | `log1p` | + `book_age_ms`, only if the regime report justifies it | E8 |
+
+`update_count` and `book_age_ms` are diagnostics only and never model inputs (ADR 0002 A16), so
+the former E8 and E9 are dropped.
 
 Rules:
 - "raw" is before the causal z-score; every variant gets the same normalisation.
