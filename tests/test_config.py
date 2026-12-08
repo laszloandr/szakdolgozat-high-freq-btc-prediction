@@ -102,3 +102,12 @@ def test_smoke_config_is_valid_and_provisional(tmp_path, monkeypatch):
     cfg = load_config(REPO / "configs" / "smoke.yaml")
     assert cfg.run.provisional is True
     assert cfg.run.data_root == tmp_path / ".smoke"
+
+
+def test_stage_declaring_an_unset_section_is_rejected(tmp_path):
+    from hft.config import Config, RunConfig
+    from hft.runner import RunnerError, Stage, execute
+
+    cfg = Config(run=RunConfig(name="t", seed=0, data_root=tmp_path, device="cpu"))
+    with pytest.raises(RunnerError, match="features"):
+        execute(cfg, [Stage("f", lambda ctx: None, config_sections=("features",))])
