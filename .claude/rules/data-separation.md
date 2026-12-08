@@ -5,10 +5,16 @@
   - **modelling decisions**, which shape the model.
 - A diagnostic may run on the full dataset. What it finds is documented; it is not the evidence for a
   modelling decision.
-- A value derived from data that shapes the model comes from the **training data only**. Examples:
-  feature selection, transformations and rescaling, normalisation statistics and their safeguards,
-  label thresholds, hyper-parameters, and the handling of structural changes.
-- Such choices are compared on the **validation data**. The **test data** is read once, for the final
+- A value **chosen once from data** that shapes the model comes from the **training data only**.
+  Examples: feature selection, the choice of transformation or rescaling, fitted normalisation
+  parameters and their safeguards (such as floors), label thresholds, hyper-parameters, and the
+  handling of structural changes.
+- A **causal online statistic** is different. Example: a rolling mean that, at each point, uses only
+  observations available before that point, as a live system would. It is part of the
+  transformation, not a fit. It is computed the same way on every partition, using whatever earlier
+  data exists at that point. Its configuration (window length, floors) is still chosen from training
+  data only.
+- Modelling choices of either kind are compared on the **validation data**. The **test data** is read once, for the final
   evaluation of a frozen configuration.
 - When a full-data diagnostic shows something that calls for a modelling choice, the evidence for
   that choice is recomputed on training data and the choice is judged on validation data.
