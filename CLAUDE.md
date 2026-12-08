@@ -28,7 +28,7 @@ This project follows the lightweight data science framework in `.claude/` (see `
 |---|---|---|
 | Ingestion | built (phase 2) | `hft ingest`: Bybit archive, per day download → convert → verify → cleanup; full period ingested 2026-12-06 (583 days, ADR 0001) |
 | Quality validation | built in ingest (phase 2); gap mask planned | per-day integrity checks (warn/fail) and sequence validity; `hft.data.gaps` still to come |
-| Transformation | planned (phases 3–4) | 200 ms as-of grid; causal per-day normalisation; labels from raw mid |
+| Transformation | planned (phases 3–4) | 200 ms as-of grid; per-message OFI and interval aggregates; price/volume representations; causal per-day normalisation; labels from raw mid (ADR 0002) |
 | Algorithm execution | planned (phases 6–7) | `Forecaster` interface, baselines, DeepLOB |
 | Evaluation | planned (phases 7–8) | metrics per day; cost-aware backtest |
 | Analysis and visualisation | planned (phase 9) | reports built from run artifacts |
@@ -89,7 +89,10 @@ The `hft run` pipeline has no real stages yet; they are added from phase 3 onwar
 - Normalisation statistics for day D come only from days before D (D1).
 - Labels come from raw Float64 mid over a time horizon. They never come from features (D2, D15).
 - Windows and horizons never span a gap (D3).
-- Splits are by date with an embargo. Only `hft eval --final` may read the test split (D4).
+- Splits are by date with an embargo. Only `hft eval --final` may read the test split (D4). Train
+  contains both Bybit publication regimes; val and test lie in the 100 ms regime (ADR 0002).
+- Full-period diagnostics only describe the data. Every data-derived modelling choice comes from train
+  and is judged on val (`.claude/rules/data-separation.md`).
 - Predictions carry their own timestamps; nothing is aligned by position (D14).
 - The backtest buys at the ask, sells at the bid, and includes fees and latency; there is no
   end-of-day close (D6).
@@ -111,7 +114,8 @@ The `hft run` pipeline has no real stages yet; they are added from phase 3 onwar
   does not do
 - `docs/project/data-contract.md`, `docs/project/data-download.md`: storage, schema, loader, ingest
 - `docs/project/bybit-format-notes.md`: the observed format of the Bybit archive
-- `docs/project/adr/`: architecture decision records (0001: Bybit source and per-message store)
+- `docs/project/adr/`: architecture decision records (0001: Bybit source and per-message store;
+  0002: time grid, normalisation, input representations and the ablation framework)
 - `docs/project/evaluation-protocol.md`: splits, labels, metrics, baselines, backtest rules
 - `docs/project/file-map.md`: which original file becomes which module
 - `docs/project/modelling-logic.md`: the whole target flow from order book to result, step by step
@@ -123,8 +127,11 @@ Open decisions are listed in `docs/project/implementation-plan.md` §6. Among th
   2026-12-05; grid 200 ms, `k` = 5, depth 10, window gap threshold 2 s, window 100, train stride 5 and
   the per-level input layout on 2026-12-06);
 - horizon and threshold (from the phase-4 evidence);
-- `norm_scope`, `sigma_floor`; the `lob_relative` feature set and interval aggregates; horizon
-  candidates; decision-point sampling; window length and multi-scale input (decisions 14–20);
+- zero-σ handling and per-column floors (decision 15; `norm_scope` per kind was decided on
+  2026-12-07); horizon candidates, decision-point sampling, window length and multi-scale input
+  (18–20); regime handling, edge rule, feature storage, ablation protocol and reference
+  architecture (21–25). Decisions 16–17 became requirements on 2026-12-07
+  (three price and two volume representations, optional auxiliary features; ADR 0002);
 - LSTM dropout;
 - batch size;
 - fee, latency and sizing;

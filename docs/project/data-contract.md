@@ -7,8 +7,8 @@ One loader serves every model. A model declares what it needs (`DataSpec`); it n
 ```
 lob/bybit-spot-BTCUSDT/YYYY-MM-DD.parquet       one file per UTC day; the immutable input
 lob/bybit-spot-BTCUSDT/_manifest/YYYY-MM-DD.json per-day record: source, raw sha256, checks, status
-cache/features/<key>/date=YYYY-MM-DD/{X.npy,ts.npy,mid.npy,block.npy,meta.json}
-cache/features/<key>/stats/YYYY-MM-DD.json       per-day sufficient statistics
+cache/features/<key>/date=YYYY-MM-DD/{price_ticks.npy,size.npy,aux.npy,ts.npy,mid.npy,block.npy,meta.json}
+cache/features/<key>/stats/<repr>/YYYY-MM-DD.json  per-day sufficient statistics per representation
 cache/labels/<key>/date=YYYY-MM-DD/{y.npy,meta.json}   separate cache: a label change does not rebuild features
 runs/<run_id>/                                   one directory per run (pipeline or ingest)
 scratch/                                         ad-hoc output from notebooks; never read by the pipeline
@@ -19,8 +19,12 @@ scratch/                                         ad-hoc output from notebooks; n
   deleted. The day files are therefore the input of record; rebuilding one needs a new download.
 - Everything else is a cache that can be deleted and rebuilt.
 - `<key>` is the runner's stage key (`src/hft/runner/cache.py`): a hash of the stage's config
-  section (which includes the feature set), the upstream keys or input day identities, and the
-  stage's source code. Changing any of them creates a new directory; nothing is overwritten.
+  section, the upstream keys or input day identities, and the stage's source code. Changing any of
+  them creates a new directory; nothing is overwritten.
+- The feature cache holds the **representation-independent** grid (proposed, decision 23). The price
+  and volume representation and the z-score are applied when samples are read, with statistics cached
+  per representation. The alternative, one normalised cache per experiment, costs about 40 GB per
+  variant (187 GB free on 2026-12-06).
 
 ## Source
 
@@ -72,15 +76,59 @@ grid below (decision 13, decided 2026-12-06).
   time, not by position). In the 200 ms period an interval Bybit skipped because the book did not
   change repeats the last state, which is the true state.
 - Grid points inside a gap get block −1 (see Gaps) and are never used.
-- Optional interval aggregates (decision 17): for the interval `(g − grid_ms, g]`, the number of rows
-  and the order flow imbalance summed over them, computed from the per-message rows. They keep
-  information about the rows the end-of-interval state drops.
+- Grid point `g` summarises the interval `(g − grid_ms, g]` with the aggregates below, so that
+  information from the messages the end-of-interval state drops is kept.
+- Edge rule (proposed, decision 22): a grid point is usable only if the previous grid point is in
+  the same block; the first grid point of every block gets −1. The rule does not depend on the
+  feature configuration, so every experiment sees the same samples.
 
 Example (100 ms period):
 
 | row `ts` | …00.301 | …00.398 | …00.502 | …00.597 |
 |---|---|---|---|---|
 | value of grid point | — | …00.4 | — | …00.6 |
+
+## Per-message OFI and interval aggregates (`hft.features.events`)
+
+Computed on the stored per-message rows **before** resampling, within one block only (ADR 0002 B1).
+A Bybit message may aggregate several underlying events, so "per message" is the finest level
+available, not per event.
+
+Order flow imbalance between consecutive messages `n−1 → n` of the same block (Cont, Kukanov and
+Stoikov 2014), with `P, q` the best price and size of each side:
+
+```
+e_bid = +q_bid[n]                    if P_bid[n] >  P_bid[n-1]
+        q_bid[n] - q_bid[n-1]        if P_bid[n] == P_bid[n-1]
+        -q_bid[n-1]                  if P_bid[n] <  P_bid[n-1]
+e_ask = +q_ask[n-1]                  if P_ask[n] >  P_ask[n-1]
+        -(q_ask[n] - q_ask[n-1])     if P_ask[n] == P_ask[n-1]
+        -q_ask[n]                    if P_ask[n] <  P_ask[n-1]
+OFI[n] = e_bid + e_ask               (BTC; positive = buying pressure)
+```
+
+Example: the best bid moves from 60,000.0 to 60,000.1 $ and its size from 5 to 3 BTC. `e_bid` is +3,
+not −2, because the 3 BTC are a new, higher level. The first message of a block has no OFI.
+
+OFI measures changes in displayed liquidity from placements, cancellations and executions together;
+it is not traded flow, which this archive does not contain.
+
+Per grid interval `(g − grid_ms, g]`, using the messages of `g`'s block only:
+
+| Column | Definition |
+|---|---|
+| `net_ofi` | sum of `OFI[n]` |
+| `abs_ofi` | sum of `abs(OFI[n])` |
+| `update_count` | number of messages (observed publication activity, not the number of market events) |
+| `book_age_ms` | `g` minus the `ts` of the as-of message (a diagnostic first) |
+
+- Inside a block, an interval with no message is an observation. Bybit skips an interval only when
+  the book did not change, so the count is 0, both OFI sums are 0 and the age grows.
+- A grid point outside a block, or the first of a block (decision 22), has block −1. Its aggregates
+  are never used and never stand in as zeros.
+- Comparability across the 2026-03-19 publication switch (about 1 message per interval before it,
+  about 2 after) is measured on train days before any aggregate is used as a model input
+  (decision 21).
 
 **Full period as ingested (2026-12-06; per-day manifests):**
 - 583 of 583 days verified, 22.3 GB.
@@ -145,12 +193,13 @@ class DataSpec:            # declared by each model, filled from its config
     depth: int
     window_steps: int | None   # grid steps; W = 100 is 20 s on the 200 ms grid
     bar_every: str | None
-    feature_set: str           # lob_zscore | lob_relative
+    price: str                 # raw | ticks | bps          (ADR 0002 B5)
+    volume: str                # raw | log1p                (ADR 0002 B6)
+    aux: tuple[str, ...]       # subset of the auxiliary columns, in schema order; () = original DeepLOB
 ```
 
-A feature set may have columns that are not book levels (`lob_relative`: mid return, imbalances,
-interval aggregates). `meta.json` lists the level block and the other columns separately so a model
-can route them differently (phase 6).
+A sample has a level block (`W × 4·depth`) and, if `aux` is not empty, an auxiliary block (`W × K`).
+`meta.json` lists both so the model routes them differently (phase 6).
 
 **DECISION — traded volume.** The order book has resting sizes, not traded volume. "Price-volume per
 second" bars need a trades feed as a second raw source, which `hft ingest` does not fetch. Ask the
@@ -158,47 +207,82 @@ user before implementing volume in `bars()`.
 
 ## Feature cache and `WindowDataset`
 
-- One row per grid point. `X.npy` float32 `[n_rows, n_features]`, `ts.npy` int64 ns (the grid
-  point), `mid.npy` float64 (raw mid of the as-of row), `block.npy` int32 (−1 = unusable),
-  `y.npy` int8 in the separate `labels/` cache (`-1` = no valid label). Opened with
-  `np.load(..., mmap_mode="r")`. `meta.json` names every column in order.
-- The dataset holds an index of valid end positions `j`. Sample `j` returns
-  `X[j-W+1 : j+1]`, `y[j]` and `ts[j]` (the decision time). It never copies the full array.
+- One row per grid point (proposed layout, decision 23):
+  - `price_ticks.npy` int32 `[n, 2·depth]`: prices as integer ticks (at most about 1.3 million); exact;
+  - `size.npy` float32 `[n, 2·depth]`;
+  - `aux.npy` float32 `[n, n_aux]`: every auxiliary column of the schema, raw (not normalised);
+  - `ts.npy` int64 ns (the grid point);
+  - `mid.npy` float64: the raw mid of the as-of row;
+  - `block.npy` int32: −1 means unusable.
+
+  The labels are `y.npy` int8 in the separate `labels/` cache, where `-1` means no valid label. The
+  files are opened with `np.load(..., mmap_mode="r")`, and `meta.json` names every column in order.
+- The dataset holds an index of valid end positions `j`. Sample `j` reads rows `j-W+1 … j`, applies the
+  configured representation and the z-score of that day's statistics, and returns the level block,
+  the selected auxiliary columns, `y[j]` and `ts[j]` (the decision time). It never copies the full
+  array.
+- The representation code is one pure function in `hft.features`, used both by the statistics stage
+  and by the dataset. A test checks that the dataset's output equals a directly computed normalised
+  array on a synthetic day.
 - Valid `j`: `block[j-W+1 … j]` is one block ≥ 0, and `y[j] != -1` (which already implies the
-  horizon stays in that block).
+  horizon stays in that block). A window lies inside one UTC day (decision 6), so one day's statistics
+  apply to the whole sample.
 - `stride` subsamples the index, not the array: every grid point still appears in the input of up to
   `W` windows; the stride only decides which points become decision points. With decision 19, train
   uses a new seeded offset per epoch and val, test and the backtest use every valid point.
-- Size check before building: `rows x features x 4 bytes`, compared against free disk and the memory
-  budget. The array stays a memmap; do not `.to(device)` the whole thing.
+- Size check before building: about 160 bytes per grid point for prices and sizes, plus 4 bytes per
+  auxiliary column and 20 bytes for `ts`, `mid` and `block`: about 90 MB a day and about 52 GB for the
+  whole period with all seven auxiliary columns. It is compared with the free disk. The arrays stay
+  memmaps; the whole array is never moved to the device.
 
-## Feature sets
+## Input representation
 
-The feature set is part of the feature config, so each set has its own cache.
+A configuration is the triple `(price, volume, aux)` (ADR 0002). E0 = (`raw`, `raw`, none) is the
+DeepLOB paper's input. The level block always has the decision-8 layout `[ask_p, ask_s, bid_p,
+bid_s]` × levels; only the meaning of its values changes.
 
-| Set | Columns (per grid point) | Status |
+| `price` | Value per price column | Note |
 |---|---|---|
-| `lob_zscore` | `4 × depth` in the per-level layout `[ask_p, ask_s, bid_p, bid_s]` (decision 8): raw prices and sizes | planned (the DeepLOB paper's input) |
-| `lob_relative` | the same level layout with each price as `(price − mid) / tick` and each size as `log1p(size)`; plus the mid's log return per grid step, level-1 imbalance `(bid_0_size − ask_0_size) / (bid_0_size + ask_0_size)`, the same imbalance summed over the levels, and the interval aggregates if decision 17 is accepted | proposed (decision 16) |
+| `raw` | price | the paper's input; reference |
+| `ticks` | `(price − mid) / tick` | `tick` = 0.1 $, constant on all 583 days (every price a multiple of 0.1, smallest level step 0.1 on every day; measured 2026-12-07). The stage asserts the grid. |
+| `bps` | `(price / mid − 1) × 10⁴` | mid ranges 41,863–126,193 $ over the period, so one tick is 0.008–0.024 bps |
 
-Why `lob_relative`: z-scoring raw prices hides the book's shape. With BTC at 60,000 $, a 5-day mean of
-61,000 $ and a σ of 2,000 $, every price is about −0.5 and one tick (0.1 $) is about 0.00005, so the
-levels' distances and the spread are invisible next to the price level. Distances in ticks and
-log sizes are stable from day to day and show that shape directly.
+| `volume` | Value per size column |
+|---|---|
+| `raw` | size in BTC |
+| `log1p` | `log(1 + size)` |
 
-Every column of every set is causal: its value at grid point `g` uses only rows with `ts ≤ g`.
+Auxiliary columns, schema order:
 
-## Causal normalisation (every feature set)
+| Column | Definition |
+|---|---|
+| `mid_return` | `mid[j] / mid[j−1] − 1` between neighbouring grid points of one block, from Float64 mid |
+| `obi_l1` | `(bid_0_size − ask_0_size) / (bid_0_size + ask_0_size)`, raw sizes |
+| `obi_l10` | the same with sizes summed over levels 0 … depth−1 |
+| `net_ofi`, `abs_ofi`, `update_count`, `book_age_ms` | see "Per-message OFI and interval aggregates" |
+
+- `mid` is the raw `(bid_0_price + ask_0_price) / 2` of the as-of row, the same as for the labels.
+- Absolute USD distance (`price − mid`) is not an option: with a constant tick it equals
+  `0.1 × ticks`, and the z-score makes the two identical.
+- Representations are never combined in one tensor (ADR 0002, Rejected).
+- Every column is causal: its value at grid point `g` uses only rows with `ts ≤ g`.
+
+## Causal normalisation (every representation)
 
 - For day `D`, the mean and std are computed from the grid points of days `D-k … D-1` (`k` = 5,
-  decision 7), never from `D` itself. They are fixed for the whole of day `D` and move forward one
-  day at a time.
-- Every column is scaled, prices and sizes alike: `(x − mean) / max(std, sigma_floor)`.
-- Statistics per column or per kind (all prices, all sizes): `norm_scope`, decision 14.
-  `sigma_floor`: decision 15.
-- Days without `k` prior days are warm-up: they provide statistics, never features.
-- Per-day sufficient statistics (count, mean, M2) are cached and merged with the pairwise (Chan)
-  formula, which stays exact for prices near 10⁵.
+  decision 7), never from `D` itself, on the values **after** the representation. They are fixed for
+  the whole of day `D` and move forward one day at a time.
+- Every column is scaled: `(x − mean) / std`.
+- Level block: statistics per kind (decision 14): one mean/std over all price columns, one over all
+  size columns. Auxiliary columns: one pair per column.
+- Zero or near-zero std (decision 15, proposed): the level block fails the stage on σ = 0 or a
+  non-finite σ; an auxiliary column is scaled by `max(std, sigma_floor[col])` with a per-column floor
+  in its own unit, and each day on which the floor binds is recorded in the statistics.
+- Days without `k` prior days are warm-up: they provide statistics, never samples.
+- Per-day sufficient statistics (count, mean, M2) are cached per representation and merged with the
+  pairwise (Chan) formula, which stays exact for prices near 10⁵.
+- The days 2026-03-19 … 03-23 are normalised with statistics that span the publication switch
+  (decision 21).
 
 ## Labels (`hft.labels`)
 
@@ -219,6 +303,7 @@ same interface later. **DECISION:** live websocket ingestion is out of scope unt
 - [ ] No pandas/cuDF import; lazy scan; at most one day collected at a time
 - [ ] `ts` is the only clock used
 - [ ] New feature has a perturbation test in `tests/invariants/`
+- [ ] OFI and aggregates: price-level changes, empty intervals and block boundaries tested
 - [ ] Gaps respected (mask used, nothing filled)
 - [ ] Cache key (the runner's stage key) changes when behaviour changes
 - [ ] This file updated if schema, layout or API changed

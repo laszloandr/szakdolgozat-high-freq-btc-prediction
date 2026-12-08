@@ -1,0 +1,249 @@
+# ADR 0002: Time grid, causal normalisation, input representations and the ablation framework
+
+- **Status:** partly accepted, 2026-12-07.
+  - Section A: decided by the developer on 2026-12-06 (item 6: 2026-12-07).
+  - Section B: the developer's requirements of 2026-12-07.
+  - Section C: proposals that still need the developer's approval.
+  - Section D: open values.
+- **Deciders:** the developer (decisions, values and requirements), Claude (evidence, wording and
+  proposals).
+- **Related:**
+  - `implementation-plan.md` §4 (phases 3–7) and §6 (decisions 6–8, 13–25);
+  - `modelling-logic.md`, `data-contract.md`, `evaluation-protocol.md`;
+  - ADR 0001;
+  - known defects D1, D3, D15, D18.
+
+## Context
+
+ADR 0001 stores the Bybit book as one row per message. The rows are irregular in time: Bybit pushes
+on a 200 ms grid until 2026-03-19 and on a 100 ms grid from then on, and it skips an interval in which
+the book did not change. Before the data reaches DeepLOB, five questions have to be answered:
+
+- which time base the model sees;
+- how features are normalised without look-ahead;
+- what a price and a size mean in the input;
+- whether information between grid points survives the resampling;
+- how a change in the input is shown to help.
+
+The original code answered the first two with defects (D1, D3) and never asked the last three.
+
+**Evidence on the stored data.** All 583 days were measured; where only sample days were used, it says
+so.
+
+| Quantity | Value |
+|---|---|
+| Rows per second | about 5 before 2026-03-19, 9.3–9.85 after; 400,552–431,951 rows a day before the switch, 533,265–860,967 after |
+| Share of 200 ms intervals with a row | 87.5–99.9 % (sample days) |
+| Steps between rows over 2 s | 218, on 90 days (0.24 h in total) |
+| Steps between rows over 1 s | 41,269, on 371 days |
+| Tick | every stored price on every day is a multiple of 0.1 $, and the smallest step between adjacent levels is 0.1 $ on every day: the tick is 0.1 $ throughout (measured 2026-12-07) |
+| Mid range | 41,863 $ (2026-12-04) to 126,193 $ (2025-10-06): a factor of 3. One tick is 0.008–0.024 bps. |
+| Span of the 10 levels per side | per-day medians of 25–126 ticks (middle half of the days: 48–68) |
+| Spread | almost always one tick, about 0.01 bps |
+| Level sizes | level-0 median about 1.2 BTC, level-9 median about 0.013 BTC, long tail (sample days) |
+
+## A. Decided on 2026-12-06 (developer)
+
+1. **Time base (decision 13).** One fixed 200 ms grid for every day:
+   - grid points at `midnight + n × 200 ms`;
+   - the value at grid point `g` is the book after the last row with `ts ≤ g`.
+
+   This is causal, because the row was published by `g`. It is homogeneous across the push-grid
+   switch, because the 100 ms data contains every 200 ms state.
+
+   Rejected:
+   - per-message rows: a fixed row count would mean a different duration in each regime;
+   - a 100 ms grid: about half empty before the switch;
+   - keeping only one side of the switch.
+2. **Values for phases 3 and 5 (decision 7):**
+   - normalisation look-back `k = 5` days;
+   - depth 10 levels per side;
+   - gap threshold 2 s for windows and horizons;
+   - window `W = 100` grid steps (20 s);
+   - training stride 5 (1 s).
+
+   The horizon and the threshold are set at the phase-4 gate.
+3. **Level layout (decision 8).** Per level `[ask_p, ask_s, bid_p, bid_s]`, levels 0…9: 40 columns in
+   that order. DeepLOB's 1×2 stride-2 convolutions assume this layout: the first pairs price with
+   size, the second pairs ask with bid at the same level.
+4. **Continuity.** A block is a stretch of rows with no gap over 2 s, no `segment` change and no
+   `valid = false` row. A sample's window and its label horizon lie inside one block. Nothing is
+   filled across a gap.
+5. **Causal normalisation.**
+   - Day `D` is z-scored with statistics from the grid points of days `D−5 … D−1` only.
+   - The statistics are fixed for the whole day.
+   - The first 5 days are warm-up: they provide statistics and never produce samples.
+   - The per-day sufficient statistics are merged with the pairwise (Chan) formula.
+6. **Normalisation scope (decision 14, 2026-12-07): per kind.** The level block gets one mean/std pair
+   for all its price columns and one for all its size columns. A single shift and scale per kind
+   keeps the levels in order and the distances between them in proportion. Every auxiliary column
+   gets its own pair.
+
+## B. Requirements of 2026-12-07 (developer)
+
+These replace proposals 16 and 17 as first written. They are requirements; which of the optional
+features end up in the final model is decided by the experiments in B8.
+
+1. **Processing order:**
+   1. raw messages;
+   2. book reconstruction (ingest);
+   3. quality and continuity, which give the block ids;
+   4. per-message OFI;
+   5. 200 ms resampling and interval aggregation;
+   6. feature representation;
+   7. causal normalisation;
+   8. samples;
+   9. DeepLOB.
+
+   OFI is computed **before** resampling, on consecutive rows of the same block.
+2. **Separate concepts.**
+
+   | Concept | What it describes |
+   |---|---|
+   | LOB snapshot | the state of the book |
+   | OBI | the current bid/ask imbalance of resting size |
+   | OFI | directional change of resting liquidity |
+   | absolute OFI | the size of those changes regardless of direction |
+   | update count | observed publication activity |
+   | book age | time since the last message |
+
+   Order book OFI is **not** traded flow: it mixes placements, cancellations and executions and
+   cannot tell them apart.
+3. **OFI is the full Cont–Kukanov–Stoikov (2014) definition.** It includes moves of the best price,
+   not only changes of size at a fixed price. The formulas are in `data-contract.md`.
+4. **Interval aggregates per grid interval `(g − 200 ms, g]`:**
+   - `net_ofi`;
+   - `abs_ofi`, the sum of the absolute per-message OFI values;
+   - `update_count`;
+   - `book_age_ms`.
+
+   They are never computed across a block boundary. No-information is never written as zero activity;
+   the rule for this is C1.
+5. **Three price representations, one per trained model; never combined in one tensor:**
+   - `raw`: the price;
+   - `ticks`: `(price − mid) / tick`;
+   - `bps`: `(price / mid − 1) × 10⁴`.
+
+   Absolute USD distance is not a separate experiment. With a constant tick (measured: 0.1 $
+   throughout) it is `ticks × 0.1`, and the z-score makes the two identical. The only exception would
+   be a σ floor, and the level block has none (decision 15). Ticks and bps do differ, because the mid
+   moves by a factor of 3 over the period.
+6. **Two volume representations:**
+   - `raw`;
+   - `log1p`, that is `log(1 + size)`.
+
+   Each is followed by the same causal z-score.
+7. **DeepLOB is preserved.**
+   - The level input stays `100 × 40` in the decision-8 layout. Only the meaning of the price and size
+     columns changes.
+   - Auxiliary features (mid return, OBI L1 and L10, net OFI, absolute OFI, update count and,
+     if justified, book age) are a separate `100 × K` input. It bypasses the level convolutions and is
+     concatenated per time step with the Inception output, before the LSTM.
+   - With `K = 0` the network is the original. Otherwise only the LSTM input width changes, by `K`
+     inputs, that is `4 × hidden × K` weights.
+   - One implementation, configured; no per-experiment copies.
+8. **Controlled ablation.** The experiments are E0–E9 (`evaluation-protocol.md`). Each is compared
+   with its immediate reference, and a feature is kept only if val justifies it.
+
+   Held identical between experiments:
+   - architecture;
+   - splits, horizon, threshold, window and strides;
+   - normalisation;
+   - optimizer, learning rate and batch size;
+   - early stopping and training budget;
+   - seeds and metrics.
+
+   Selection uses train and val only, and test stays closed until the configuration is frozen.
+9. **The publication regime is treated as a threat to validity.**
+   - A descriptive full-period diagnostic documents the switch: its date, message rates and data
+     quality. It is documentation only and informs no modelling choice.
+   - Every modelling comparison between the regimes, and every scaling statistic, comes from train
+     days. Feature selection, rescaling, normalisation and σ floors are among them. The choices are
+     judged on val, and the test period informs none of them (`.claude/rules/data-separation.md`).
+   - `book_age_ms` is a diagnostic first.
+11. **Split design.** The split dates are chosen so that train contains both regimes, and val and test
+    lie in the 100 ms regime, preferably. The dates themselves are the developer's values.
+    Decision 21 is finalised after the split dates are set.
+10. **Everything is configurable.** Each representation and auxiliary feature is selected in the
+    `features` config. The column order is a fixed schema written to `meta.json`. Every experiment
+    records its full feature config.
+
+## C. Proposed: needs the developer's approval
+
+1. **Edge rule (decision 22).**
+   - A grid point is usable only if the previous grid point is in the same block. The first grid
+     point of every block is excluded.
+   - Its interval may contain the block's first row, whose OFI is undefined, and its mid return would
+     need a point from another block.
+   - The rule applies to every feature configuration, so **all experiments see exactly the same
+     samples**, which a paired comparison needs. Cost: one point per block, a few hundred in all.
+   - Inside a block, an interval without a message is a real observation: Bybit skips an interval
+     only when the book did not change. There `update_count = 0`, `net_ofi = abs_ofi = 0`, and
+     `book_age_ms` grows; this is not missing data.
+2. **Storage (decision 23).**
+   - Store the representation-independent grid once:
+     - prices as integer ticks;
+     - sizes as float32;
+     - raw mid as float64;
+     - `ts`, block id and the raw auxiliary columns.
+   - Apply the representation and the z-score in the loader, per batch, with per-representation
+     statistics that are cached as small files.
+   - A normalised cache per experiment would take about 40 GB each, against 187 GB of free disk.
+3. **Regime handling (decision 21).**
+   - Finalised after the split dates are set; the evidence comes from train days only.
+   - Measure first.
+   - The statistics of the five days after 2026-03-19 mix the two regimes. Options:
+     - use those days without special handling;
+     - make them warm-up again;
+     - express `update_count` as a share of the interval's publication capacity (1 message before
+       the switch, 2 after).
+4. **Ablation protocol (decision 24).** Fix these before E0:
+   - the selection metric;
+   - the retention rule (a paired, day-level comparison with a margin);
+   - the number of seeds;
+   - one primary horizon;
+   - which representation E4+ carries. Proposed: the best of E0–E3 by the selection metric.
+5. **Reference architecture (decision 25).** E0 fixes the architecture for every later experiment. If
+   the phase-6 comparison with the paper finds missing temporal (4×1) convolutions, the developer
+   chooses the code as it is or the paper's version before E0, not between experiments.
+6. **Training-period experiment (R1, proposed by the developer).**
+   - Train on both regimes, or on the 100 ms regime only, with identical val days and everything else
+     equal.
+   - It shows whether the older data adds predictive value or a harmful distribution shift.
+   - Caveat: the 100 ms-only arm also has fewer training days, so the regime effect and the data-size
+     effect are confounded. An optional third arm separates them: both regimes, subsampled to the same
+     number of training days.
+
+## D. Open values (developer)
+
+| # | Decision | What it is |
+|---|---|---|
+| 6 | Windows inside one UTC day | recommended yes. Per-day statistics also assume one day per window |
+| 15 | Zero or near-zero σ | proposed: level block: σ = 0 or non-finite fails the stage (data error); auxiliary columns: `max(std, sigma_floor[col])` with a per-column floor in the column's own unit, a value from the developer, and every day on which the floor binds recorded. Floor values after the phase-3 regime report shows, per column, the distribution of the 5-day rolling σ (the σ the floor is applied to) next to the single-day σ, computed on **train days only** (no val or test information) |
+| 21–25 | see C | |
+| — | split dates (within the design of B11), embargo, horizon, threshold, fees, latency, sizing, batch size, LSTM dropout | unchanged from the plan |
+
+## Consequences
+
+- Phase 3 builds the grid, the block ids, per-message OFI, the interval aggregates, OBI, the mid
+  return and the per-representation statistics.
+- Phase 6 adds the auxiliary input path.
+- Phase 7 runs the ablation.
+- The `lob_zscore` and `lob_relative` feature-set names are retired. A configuration is the triple
+  `(price, volume, aux)`, and E0 (`raw`, `raw`, none) is the paper's input.
+- `DataSpec.feature_set` is replaced by these three fields.
+- The experiment count grows with seeds. Training budget per run is measured in phase 7 before the
+  sequence starts.
+- Ten sequential comparisons on one val split bias the winner's val score upwards. All experiments
+  are reported, not only the winners; only the frozen final configuration is scored on test.
+
+## Rejected
+
+- **Concatenating raw, tick and bps prices in one tensor.** The prices would be redundant, the 1×2
+  price–size pairing would break, the architecture would have to change, and no single
+  representation's effect could be isolated.
+- **Absolute USD distance as an experiment.** It is equivalent to ticks under z-scoring (B5).
+- **Adding relative prices, `log1p`, OBI and OFI at once** (the first version of proposal 16). A
+  change in the result could not be attributed to any one of them.
+- **Simple size differences as OFI.** When the best price moves, the old and new sizes belong to
+  different price levels, and their difference means nothing.
