@@ -22,7 +22,7 @@ import torch
 
 from hft.config import Config, to_plain
 from hft.device import get_device
-from hft.runner.cache import RunnerError, stage_key, stage_output
+from hft.runner.cache import RunnerError, data_identity, stage_key, stage_output
 from hft.runner.record import finish_run, start_run, write_json
 from hft.runner.stage import Stage, StageContext
 from hft.seed import set_seed
@@ -62,6 +62,7 @@ def execute(
     keys: dict[str, str] = {}
     for stage in stages:
         keys[stage.name] = stage_key(stage, cfg, keys)
+    data = {s.name: data_identity(s, cfg) for s in stages if s.data_key is not None}
     for stage in stages[:first]:
         if not stage_output(data_root, stage.name, keys[stage.name]).is_dir():
             raise RunnerError(
@@ -79,6 +80,7 @@ def execute(
         extra={"selection": {"from": from_stage, "to": to_stage, "force": force}, "stages": []},
     )
     record, log = run.record, run.log
+    record["inputs"] = [{"stage": name, "data": ident} for name, ident in data.items()]
     started = time.monotonic()
     log.info("run %s started: %d stage(s), data root %s", run.run_id, len(stages), data_root)
 
@@ -107,7 +109,9 @@ def execute(
                 entry["status"] = "reused"
                 log.info("stage %s: reused %s", stage.name, output)
             else:
-                failed = not _run_stage(stage, cfg, keys, output, run.run_id, device, log, entry)
+                failed = not _run_stage(
+                    stage, cfg, keys, output, run.run_id, device, log, entry, data.get(stage.name)
+                )
             run.save()
         status = "failed" if failed else "succeeded"
     finally:
@@ -136,6 +140,10 @@ def _validate(cfg: Config, stages: tuple[Stage, ...]) -> None:
                 raise RunnerError(
                     f"stage {stage.name!r} declares unknown config section {section!r}"
                 )
+            if getattr(cfg, section) is None:
+                raise RunnerError(
+                    f"stage {stage.name!r} needs config section {section!r}, which is not set"
+                )
         seen.add(stage.name)
 
 
@@ -160,6 +168,7 @@ def _run_stage(
     device: torch.device,
     log: logging.Logger,
     entry: dict[str, Any],
+    data: Any = None,
 ) -> bool:
     """Run one stage into a temp directory and move it into place only on success."""
     data_root = cfg.run.data_root
@@ -179,6 +188,7 @@ def _run_stage(
                     {n: stage_output(data_root, n, keys[n]) for n in stage.inputs}
                 ),
                 output_dir=tmp,
+                data_root=data_root,
                 device=device,
                 seed=cfg.run.seed,
                 log=stage_log,
@@ -192,6 +202,7 @@ def _run_stage(
                 "run_id": run_id,
                 "config": {s: to_plain(getattr(cfg, s)) for s in stage.config_sections},
                 "inputs": {n: keys[n] for n in stage.inputs},
+                "data": data,
             },
         )
         if output.exists():

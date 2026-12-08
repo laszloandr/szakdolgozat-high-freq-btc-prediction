@@ -40,6 +40,16 @@ def code_hash(stage: Stage) -> str:
     return digest.hexdigest()
 
 
+def data_identity(stage: Stage, cfg: Config) -> object:
+    """The stage's declared input-data identity; RunnerError if it cannot be determined."""
+    if stage.data_key is None:
+        return None
+    try:
+        return stage.data_key(cfg)
+    except Exception as exc:
+        raise RunnerError(f"stage {stage.name!r}: cannot identify its input data: {exc}") from exc
+
+
 def stage_key(stage: Stage, cfg: Config, upstream_keys: dict[str, str]) -> str:
     return config_hash(
         {
@@ -47,6 +57,7 @@ def stage_key(stage: Stage, cfg: Config, upstream_keys: dict[str, str]) -> str:
             "config": {s: to_plain(getattr(cfg, s)) for s in stage.config_sections},
             "seed": cfg.run.seed if stage.seeded else None,
             "inputs": {name: upstream_keys[name] for name in stage.inputs},
+            "data": data_identity(stage, cfg),
             "code": code_hash(stage),
         }
     )

@@ -16,7 +16,7 @@ it belongs in the project (see below).
 
 | Path | Purpose |
 |---|---|
-| `rules/` | Short, always-loaded conventions: scope, configuration, reproducibility, notebooks, testing, git |
+| `rules/` | Short, always-loaded conventions: scope, configuration, reproducibility, data separation, notebooks, testing, git |
 | `skills/project-setup` | Adopt the framework in a new or existing repository; tool options and when each fits |
 | `skills/pipeline` | Steps, dependencies, partial execution, reuse of intermediate results, execution logging |
 | `skills/run-record` | Run identity, tracking, artifacts, reproducibility |

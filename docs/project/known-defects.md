@@ -12,9 +12,9 @@ and this list had missed. The Phase column refers to `implementation-plan.md` §
 
 | ID | Title | Severity | Phase | Status |
 |---|---|---|---|---|
-| D1 | Normalisation looks ahead | critical | 3 | open |
+| D1 | Normalisation looks ahead | critical | 3, 5 | in progress (phase 3: `stats_for(D)` merges D−k…D−1 only, with perturbation tests; applied when samples are read in phase 5) |
 | D2 | Labels computed from z-scored prices | critical | 4 | open |
-| D3 | Windows and horizons ignore gaps and irregular sampling | high | 2, 5 | in progress (phase 2: per-day gap counts, a `segment` column and a `valid` flag in the ingest; the mask and windows in phases 3 and 5) |
+| D3 | Windows and horizons ignore gaps and irregular sampling | high | 2, 3, 5 | in progress (phase 2: per-day gap counts, `segment` and `valid` in the ingest; phase 3: block ids and the 200 ms grid with the edge rule; windows in phase 5) |
 | D4 | No embargo; validation doubles as test | high | 5, 7 | open |
 | D5 | Label threshold was only ever applied to z-scores | high | 4 | open |
 | D6 | Backtest ignores costs, spread, latency | high | 8 | open |
@@ -26,10 +26,11 @@ and this list had missed. The Phase column refers to `implementation-plan.md` §
 | D12 | Documentation describes a WSL/RAPIDS setup | low | 0, 10 | in progress (short README in phase 0) |
 | D13 | Validation round-trips through a temp parquet and couples to the training loader | medium | 7 | open |
 | D14 | Predictions are permuted in time and stamped one window early | critical | 7 | open |
-| D15 | float16 storage makes raw prices infinite | high | 3, 4 | open |
+| D15 | float16 storage makes raw prices infinite | high | 3, 4 | in progress (phase 3: cache prices as int32 ticks, sizes float32, mid float64 from ticks; labels in phase 4) |
 | D16 | Evaluation parameters are not bound to the trained model | medium | 6, 7 | open |
 | D17 | Failures are swallowed and output looks complete | medium | 1 (rule), all | in progress (phase 1: runner records failures and writes no output; hygiene test forbids swallowed exceptions and global warning filters) |
-| D18 | Feature column layout is implicit | low | 3, 6 | open |
+| D18 | Feature column layout is implicit | low | 3, 6 | in progress (phase 3: layout fixed in `represent.level_block`, columns written to `meta.json`; model check in phase 6) |
+| D19 | DeepLOB differs from the paper: no temporal convolutions | high | 6 | open (fix decided 2026-12-08, decision 25) |
 
 Update the Status column (`open` → `in progress` → `done (<commit>)`) at the end of each phase.
 
@@ -293,7 +294,7 @@ loss. Moving the labels to raw mid (D2) inside this loader would turn every 2025
 
 **Acceptance tests.**
 - A label computed at a price of 90,000 is finite and correct.
-- `mid.npy` is float64.
+- The mid used for labels is float64 (computed from the cached level-0 ticks).
 - The hygiene grep finds no `float16`.
 
 ## D16 — Evaluation parameters are not bound to the trained model
@@ -341,3 +342,21 @@ level.
 
 **Acceptance test.** The column order in a built feature cache equals the configured layout. A model
 refuses a cache with a different layout.
+
+## D19 — DeepLOB differs from the paper: no temporal convolutions
+
+**Evidence.** Checked on 2026-12-08 against the paper (Zhang, Zohren and Roberts 2019, §IV.B,
+Figs. 3–4). `deeplob_optimized.py:186–196` has three spatial convolutions (1×2, 1×2, 1×10) with
+32 filters and no temporal convolution. The paper follows each of them with two 4×1@16 convolutions
+with zero padding, 16 filters in total per layer. The code's Inception is a four-branch module
+totalling 32 channels (`:112–155`, ratios 0.2/0.4/0.3/0.1); the paper's has three branches of 32
+filters each (1×1→3×1, 1×1→5×1, max-pool→1×1). Before its Inception and LSTM, the old model
+therefore saw each time step's book on its own and mixed time only inside the Inception.
+
+**Required behaviour.** Decision 25 (ADR 0002 A15): the six 4×1 temporal convolutions are restored
+with length-preserving zero padding. Filter counts (16) and the three-branch Inception@32 follow the paper too (decision 25a).
+
+**Acceptance tests.** The layer list and parameter count match ADR 0002 A15. A forward pass keeps
+the time length at every stage. Changing input step `j` changes the convolution output only within
+the receptive field of the six stacked, padded 4×1 kernels, as computed from the padding, and never
+outside the window.

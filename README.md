@@ -24,8 +24,9 @@ is comparable.
 
 The pipeline is being rebuilt as a tested, reproducible local package (`src/hft/`). Plan and progress:
 [`docs/project/implementation-plan.md`](docs/project/implementation-plan.md). The package so far
-contains the configuration, the stage runner, run records and the order book ingest (`hft ingest`);
-the feature, model and evaluation stages follow phase by phase. The original root scripts are not meant to be run.
+contains the configuration, the stage runner, run records, the order book ingest (`hft ingest`) and
+the causal feature stages on a 200 ms grid (`features`, `feature_report`); labels, models and
+evaluation follow phase by phase. The original root scripts are not meant to be run.
 
 ## Setup
 
@@ -34,7 +35,7 @@ Needs macOS on Apple Silicon and [uv](https://docs.astral.sh/uv/) (`brew install
 ```bash
 uv sync                                          # Python 3.14 and the locked dependencies
 ./scripts/check                                  # lint, format check, fast tests
-uv run hft run --config configs/smoke.yaml       # end-to-end smoke run on no real data
+./scripts/smoke                                  # end-to-end smoke run on synthetic days
 uv run hft runs list --config configs/smoke.yaml
 ```
 

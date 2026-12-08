@@ -218,3 +218,46 @@ def test_empty_pipeline_still_writes_a_record(tmp_path):
     res = execute(make_cfg(tmp_path), [])
     assert res.status == "succeeded"
     assert manifest(res.run_dir)["stages"] == []
+
+
+DATA = {"v": 1}
+
+
+def _record_root(ctx):
+    CALLS.append(str(ctx.data_root))
+
+
+def test_data_key_is_part_of_the_cache_key(tmp_path):
+    stage = Stage("d", lambda ctx: None, data_key=lambda cfg: dict(DATA))
+    first = execute(make_cfg(tmp_path), [stage])
+    DATA["v"] = 2
+    try:
+        second = execute(make_cfg(tmp_path), [stage])
+    finally:
+        DATA["v"] = 1
+    keys = [manifest(r.run_dir)["stages"][0]["key"] for r in (first, second)]
+    assert keys[0] != keys[1]
+    assert statuses(second.run_dir) == ["succeeded"]
+
+
+def test_failing_data_key_is_rejected_before_any_work(tmp_path):
+    def broken(cfg):
+        raise FileNotFoundError("no manifest")
+
+    with pytest.raises(RunnerError, match="no manifest"):
+        execute(make_cfg(tmp_path), [Stage("d", lambda ctx: None, data_key=broken)])
+    assert not (tmp_path / "runs").exists()
+
+
+def test_stage_receives_the_data_root(tmp_path):
+    execute(make_cfg(tmp_path), [Stage("r", _record_root)])
+    assert CALLS == [str(tmp_path)]
+
+
+def test_input_data_identity_is_recorded_with_the_run_and_the_output(tmp_path):
+    stage = Stage("d", lambda ctx: None, data_key=lambda cfg: {"2025-05-01": ["sha", 7]})
+    res = execute(make_cfg(tmp_path), [stage])
+    m = manifest(res.run_dir)
+    assert m["inputs"] == [{"stage": "d", "data": {"2025-05-01": ["sha", 7]}}]
+    stage_json = json.loads((Path(m["stages"][0]["output"]) / "_stage.json").read_text())
+    assert stage_json["data"] == {"2025-05-01": ["sha", 7]}

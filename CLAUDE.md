@@ -27,8 +27,8 @@ This project follows the lightweight data science framework in `.claude/` (see `
 | Stage | Status | Notes |
 |---|---|---|
 | Ingestion | built (phase 2) | `hft ingest`: Bybit archive, per day download → convert → verify → cleanup; full period ingested 2026-12-06 (583 days, ADR 0001) |
-| Quality validation | built in ingest (phase 2); gap mask planned | per-day integrity checks (warn/fail) and sequence validity; `hft.data.gaps` still to come |
-| Transformation | planned (phases 3–4) | causal per-day normalisation; labels from raw mid |
+| Quality validation | built (phases 2–3) | per-day integrity checks (warn/fail) and sequence validity in the ingest; block ids from gaps, `segment` and `valid` (`hft.data.gaps`) |
+| Transformation | features built (phase 3), labels planned (phase 4) | `features` stage: 200 ms as-of grid cache, per-message OFI and interval aggregates, per-day statistics for every representation; `feature_report` stage: regime and σ evidence from train days; representations and the z-score are applied when samples are read (phase 5); labels from raw mid (ADR 0002) |
 | Algorithm execution | planned (phases 6–7) | `Forecaster` interface, baselines, DeepLOB |
 | Evaluation | planned (phases 7–8) | metrics per day; cost-aware backtest |
 | Analysis and visualisation | planned (phase 9) | reports built from run artifacts |
@@ -53,7 +53,7 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 
 ## Commands
 
-The `hft run` pipeline has no real stages yet; they are added from phase 3 onward.
+`hft run` runs `features → feature_report`; later phases append their stages (`src/hft/pipeline.py`).
 
 | Task | Command |
 |---|---|
@@ -61,6 +61,7 @@ The `hft run` pipeline has no real stages yet; they are added from phase 3 onwar
 | Fast check (lint + fast tests) | `./scripts/check` |
 | All tests | `uv run pytest` |
 | Run the whole pipeline | `uv run hft run --config configs/<name>.yaml` |
+| Smoke run (synthetic days, seconds) | `./scripts/smoke` |
 | Run one step / a section | `uv run hft run --config … --from <stage> --to <stage>` |
 | List, show, compare runs | `uv run hft runs list`, `… runs show <id>`, `… runs diff <a> <b>` |
 | Ingest the order book (hours; the user runs it) | `uv run hft ingest run --config configs/bybit-spot-btcusdt.yaml` |
@@ -72,11 +73,11 @@ The `hft run` pipeline has no real stages yet; they are added from phase 3 onwar
 | What | Where |
 |---|---|
 | Code | `src/hft/` (runner in `src/hft/runner/`, stage list in `src/hft/pipeline.py`) |
-| Tests | `tests/` (shared helpers in `tests/helpers.py`) |
-| Configuration | `configs/` (`smoke.yaml`: no real data, `data_root: .smoke`) |
+| Tests | `tests/` (shared helpers in `tests/helpers.py`; synthetic book days in `tests/book_factory.py`) |
+| Configuration | `configs/` (`smoke.yaml`: synthetic days written by `scripts/smoke`, `data_root: .smoke`) |
 | Input data (immutable) | `<data_root>/lob/bybit-spot-BTCUSDT/` (`~/hft-data`), outside the repo and outside cloud-synced folders |
 | Raw archive files (transient) | `ingest.raw_dir` (`~/data/lob-raw`); deleted once their day is verified |
-| Stored intermediate results | `<data_root>/features/`, `<data_root>/labels/` |
+| Stored intermediate results | `<data_root>/cache/<stage>/<key>/` (for example the feature cache, about 47 GB for the full period) |
 | Runs | `<data_root>/runs/<run_id>/` |
 | Notebooks | viewers over finished runs only, committed without outputs |
 | Old reference code and artifacts | `legacy/` (artifacts there are local only and ignored by git) |
@@ -89,7 +90,13 @@ The `hft run` pipeline has no real stages yet; they are added from phase 3 onwar
 - Normalisation statistics for day D come only from days before D (D1).
 - Labels come from raw Float64 mid over a time horizon. They never come from features (D2, D15).
 - Windows and horizons never span a gap (D3).
-- Splits are by date with an embargo. Only `hft eval --final` may read the test split (D4).
+- Splits are by date with an embargo. Only `hft eval --final` may evaluate on the test split (D4);
+  the causal feature cache and descriptive diagnostics cover every day, and no modelling choice uses
+  them (`.claude/rules/data-separation.md`). Train (to 2026-07-31) contains both Bybit publication
+  regimes; val (2026-08-02 – 09-30) and test (2026-10-02 – 12-04) lie in the 100 ms regime
+  (ADR 0002 A12).
+- Full-period diagnostics only describe the data. Every data-derived modelling choice comes from train
+  and is judged on val (`.claude/rules/data-separation.md`).
 - Predictions carry their own timestamps; nothing is aligned by position (D14).
 - The backtest buys at the ask, sells at the bid, and includes fees and latency; there is no
   end-of-day close (D6).
@@ -111,18 +118,40 @@ The `hft run` pipeline has no real stages yet; they are added from phase 3 onwar
   does not do
 - `docs/project/data-contract.md`, `docs/project/data-download.md`: storage, schema, loader, ingest
 - `docs/project/bybit-format-notes.md`: the observed format of the Bybit archive
-- `docs/project/adr/`: architecture decision records (0001: Bybit source and per-message store)
+- `docs/project/adr/`: architecture decision records (0001: Bybit source and per-message store;
+  0002: time grid, normalisation, input representations and the ablation framework)
 - `docs/project/evaluation-protocol.md`: splits, labels, metrics, baselines, backtest rules
 - `docs/project/file-map.md`: which original file becomes which module
+- `docs/project/modelling-logic.md`: the whole target flow from order book to result, step by step
+- `docs/project/feature-storage.md`: what is persisted (store, feature cache) and the verified
+  pipeline order
 
 ## Decisions that belong to the developer
 
-Open decisions are listed in `docs/project/implementation-plan.md` §6. Among them:
-- split dates and warm-up days (data range, data root, clock and ingest gap threshold were decided
-  on 2026-12-05);
-- horizon, threshold, window, depth and stride;
-- the DeepLOB input layout and LSTM dropout;
-- batch size;
+All decisions are listed in `docs/project/implementation-plan.md` §6; those behind the features and
+the experiments are also in ADR 0002.
+
+Decided so far:
+- on 2026-12-05: data range, data root, clock and ingest gap threshold;
+- on 2026-12-06: grid 200 ms, `k` = 5, depth 10, window gap threshold 2 s, window 100, train stride 5
+  and the per-level input layout;
+- on 2026-12-07: `norm_scope` per kind. Decisions 16–17 became requirements: three price and two
+  volume representations, optional auxiliary features;
+- on 2026-12-08:
+  - the splits: train to 2026-07-31, val 08-02 – 09-30, test 10-02 – 12-04, one embargo day each;
+  - the zero-σ rule, the edge rule and the feature storage (ADR 0002 A7–A12);
+  - `update_count` and `book_age_ms` as diagnostics only; no special regime handling (21); σ floors
+    at half the train-minimum rolling σ (ADR 0002 A16–A18);
+  - windows inside one UTC day (6), the ablation protocol with directional F1 and 5 seeds (24), and
+    the paper's DeepLOB with its temporal 4×1 convolutions, 16 filters and three-branch
+    Inception (25, 25a) (ADR 0002 A13–A15).
+
+Still open:
+- horizon and threshold, from the phase-4 evidence;
+- horizon candidates, decision-point sampling, window length and multi-scale input (18–20);
+- margin, confidence level and block length of the ablation's retention rule (24): deferred; the
+  plan for E0 must ask for them before any ablation run;
+- LSTM dropout, batch size;
 - fee, latency and sizing;
 - MLflow;
 - a trades source for traded volume.

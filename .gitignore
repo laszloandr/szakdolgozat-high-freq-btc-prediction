@@ -46,3 +46,6 @@ legacy/stray-output/
 # Local secrets; never committed
 .env
 .env.*
+
+# Local Hungarian translations of the docs, personal reading copies
+*.hu.md

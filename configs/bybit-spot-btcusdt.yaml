@@ -33,3 +33,23 @@ ingest:
     gap: warn
     delete_missing: warn
     snapshot_mismatch: fail
+
+features:                       # phase 3; ADR 0002
+  book: bybit-spot-BTCUSDT      # store directory under data_root/lob/
+  start: 2025-05-01             # every day: the grid and its statistics are causal
+  end: 2026-12-04
+  grid_ms: 200                  # decision 13 (2026-12-06)
+  depth: 10                     # decision 7 (2026-12-06)
+  gap_max_s: 2.0                # decision 7 (2026-12-06): windows and horizons
+  norm_days: 5                  # decision 7 (2026-12-06): k
+  tick: 0.1                     # measured on all 583 days (2026-12-07); the stage asserts it
+
+splits:                         # decision 2026-12-08 (ADR 0002 A12)
+  embargo_days: 1
+  warmup: [2025-05-01, 2025-05-05]
+  train: [2025-05-06, 2026-07-31]
+  val: [2026-08-02, 2026-09-30]
+  test: [2026-10-02, 2026-12-04]
+
+feature_report:
+  regime_switch: 2026-03-19     # first day of Bybit's 100 ms publication (ADR 0001)
