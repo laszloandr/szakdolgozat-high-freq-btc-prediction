@@ -163,8 +163,8 @@ day with the same idea (`ingest.gap_max_s`, 2 s). Over the full period 218 steps
   excluded from every dataset. Example: with a 20 s window and a 30 s horizon, a sample at 12:00:20
   needs one block from 12:00:00 to 12:00:50.
 - Midnight is never continuous: a hole of up to 3 s before the opening snapshot (see above), and
-  `segment` restarts per day. **Open decision 6** (`implementation-plan.md`, recommended): confine
-  windows and horizons to one UTC day. Crossing midnight would need stitching across the hole.
+  `segment` restarts per day. Windows and horizons stay inside one UTC day (decision 6, decided
+  2026-12-08).
 - No forward-fill or interpolation across gaps.
 
 ## Loader API (`hft.data.loader`)

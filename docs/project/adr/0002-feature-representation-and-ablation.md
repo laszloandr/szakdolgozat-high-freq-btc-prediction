@@ -1,7 +1,7 @@
 # ADR 0002: Time grid, causal normalisation, input representations and the ablation framework
 
 - **Status:** partly accepted, 2026-12-08.
-  - Section A: decided by the developer: items 1–5 on 2026-12-06, item 6 on 2026-12-07, items 7–12
+  - Section A: decided by the developer: items 1–5 on 2026-12-06, item 6 on 2026-12-07, items 7–15
     on 2026-12-08.
   - Section B: the developer's requirements of 2026-12-07.
   - Section C: proposals and experiments that still need the developer's approval.
@@ -147,6 +147,58 @@ so.
     - Descriptive only, not a reason for the boundaries: test covers a calmer October and the
       November–December decline (mid down to 41,863 $ on 2026-12-04).
     - The dates go into the split config. Code holds none.
+13. **Windows and horizons inside one UTC day (decision 6, 2026-12-08).**
+    - A sample's window and its label horizon never cross midnight.
+    - Midnight is not continuous anyway: there is a hole of up to 3 s before the opening snapshot,
+      and `segment` restarts.
+    - One day's normalisation statistics apply to the whole sample, and splits and embargoes are whole
+      days.
+    - Cost: (window + horizon) / 1 day of the samples, about 0.09 % for 20 s + 60 s and about 1 % for
+      20 s + 15 min.
+14. **Ablation protocol (decision 24, 2026-12-08).**
+    - **Selection metric:** directional F1 on val, the mean of the UP and DOWN F1. Log-loss, macro F1,
+      MCC, per-class scores and the backtest are reported next to it.
+    - **Retention rule:** a setting is kept if the paired per-day difference of the selection metric
+      against its reference, on the same val samples, has a block-bootstrap confidence interval (over
+      days) whose lower bound is above a margin. For each configuration and day, the metric is first
+      averaged over the seeds.
+    - **Seeds:** 5 per configuration, a fixed list in config. The seed-to-seed spread is reported.
+    - **Primary horizon:** one, set by the developer at the phase-4 gate from train evidence.
+    - **"Selected representation" for E4+:** the best of E0–E3 by the selection metric. Optional E3b
+      (`raw` + `mid_return`) if `raw` wins E0–E2.
+    - **Still open (values):** the margin, the confidence level and the bootstrap block length.
+    - **Budget:** 5 seeds × up to 10 experiments, plus removal checks and the R1 arms, is roughly
+      70 training runs. The time per run is measured in phase 7 before the sequence starts. The
+      developer starts the long runs.
+15. **Reference architecture (decision 25, 2026-12-08): the paper's temporal 4×1 convolutions are
+    restored.** The developer decided this after the check below, before E0, and it stays fixed
+    through the ablation.
+
+    Checked on 2026-12-08: the paper text (Zhang, Zohren and Roberts 2019, arXiv 1808.03668, §IV.B,
+    Figs. 3–4, §V.A) against the code at `490027e` (`deeplob_optimized.py:112–202`).
+
+    | Part | Paper | Code at `490027e` |
+    |---|---|---|
+    | Conv block 1 | 1×2@16, stride 1×2; 4×1@16; 4×1@16 | 1×2@32, stride 1×2 |
+    | Conv block 2 | 1×2@16, stride 1×2; 4×1@16; 4×1@16 | 1×2@32, stride 1×2 |
+    | Conv block 3 | 1×10@16; 4×1@16; 4×1@16 | 1×10@32 |
+    | Padding, activation | zero padding, so the time length stays 100; Leaky ReLU, slope 0.01 | Leaky ReLU 0.01; no temporal convolution at all |
+    | Inception | three branches, every convolution 32 filters: 1×1 → 3×1; 1×1 → 5×1; 3×1 max-pool (stride 1) → 1×1; concatenated. 96 channels, derived from Fig. 4, not stated in words | four branches totalling 32 channels in the ratio 0.2/0.4/0.3/0.1, with an extra plain 1×1 branch and half-width bottlenecks |
+    | LSTM | 64 units | 64 units, one layer; `dropout=0.1` has no effect on a one-layer LSTM (decision 9) |
+    | Output | softmax over 3 classes | linear head with cross-entropy (equivalent) |
+    | Training (not architecture) | Adam, learning rate 0.01, ε = 1, batch 32; stops after 20 epochs without improvement in val accuracy | AdamW 1e-3, weight decay 1e-4, batch 1,024 (decision 10) |
+
+    - **Confirmed:** the six 4×1 temporal convolutions are missing from the code. They are restored
+      with zero padding that keeps the time length (Keras-style "same"), which also keeps the
+      auxiliary-block alignment of B7. The padding mixes neighbouring steps inside the window only, so
+      nothing after `t` enters.
+    - **The paper is followed in the other two differences as well (decision 25a, 2026-12-08):**
+      16 filters in the convolution blocks instead of 32, and the paper's three-branch Inception@32
+      (96 channels) instead of the code's four-branch 32-channel module. The code's Inception ratios
+      are dropped rather than moved to config (an exception to refactor rule 5, decided by the
+      developer).
+    - Training settings are not part of this decision. They stay as in decisions 9 and 10 and are
+      held fixed across the ablation. The paper's values are recorded here for reference only.
 
 ## B. Requirements of 2026-12-07 (developer)
 
@@ -247,16 +299,7 @@ features end up in the final model is decided by the experiments in B8.
      - make them warm-up again;
      - express `update_count` as a share of the interval's publication capacity (1 message before
        the switch, 2 after).
-2. **Ablation protocol (decision 24).** Fix these before E0:
-   - the selection metric;
-   - the retention rule (a paired, day-level comparison with a margin);
-   - the number of seeds;
-   - one primary horizon;
-   - which representation E4+ carries. Proposed: the best of E0–E3 by the selection metric.
-3. **Reference architecture (decision 25).** E0 fixes the architecture for every later experiment. If
-   the phase-6 comparison with the paper finds missing temporal (4×1) convolutions, the developer
-   chooses the code as it is or the paper's version before E0, not between experiments.
-4. **Training-period experiment (R1, proposed by the developer).**
+2. **Training-period experiment (R1, proposed by the developer).**
    - Train on both regimes (452 days), or on the 100 ms regime only (2026-03-24 – 07-31, 130 days after
      a warm-up of 2026-03-19 – 03-23), with identical val days and everything else equal.
    - It shows whether the older data adds predictive value or a harmful distribution shift.
@@ -268,16 +311,16 @@ features end up in the final model is decided by the experiments in B8.
 
 | # | Decision | What it is |
 |---|---|---|
-| 6 | Windows inside one UTC day | recommended yes. Per-day statistics also assume one day per window |
 | 15 | σ floor values per auxiliary column | the rule is decided (A8); the values follow the phase-3 report on train days |
-| 21, 24, 25 | see C | |
+| 21 | see C | |
+| 24 | margin, confidence level and block length of the retention rule | A14 |
 | — | horizon, threshold, fees, latency, sizing, batch size, LSTM dropout | unchanged from the plan |
 
 ## Consequences
 
 - Phase 3 builds the block ids, per-message OFI, the grid cache (A9) and the per-representation
   statistics. OBI and the mid return are computed when samples are read.
-- Phase 6 adds the auxiliary input path.
+- Phase 6 builds DeepLOB per A15 and adds the auxiliary input path.
 - Phase 7 runs the ablation.
 - The `lob_zscore` and `lob_relative` feature-set names are retired. A configuration is the triple
   `(price, volume, aux)`, and E0 (`raw`, `raw`, none) is the paper's input.

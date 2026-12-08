@@ -133,12 +133,16 @@ Rules:
 
   An auxiliary block changes the LSTM input width; the parameter count is recorded per run.
 - The experiments use one sample set (decision 22), so the per-day comparisons are paired.
-- Fixed before E0 (decision 24):
-  - the selection metric;
-  - the retention rule;
-  - the number of seeds;
-  - the primary horizon;
-  - which representation E4+ carries.
+- Fixed before E0 (decision 24, 2026-12-08; ADR 0002 A14):
+  - selection metric: directional F1 on val;
+  - retention: the per-day paired difference against the reference, averaged over seeds per day,
+    with a block-bootstrap confidence interval over days whose lower bound exceeds a margin. The
+    margin, confidence level and block length are the developer's values;
+  - 5 seeds per configuration, a fixed list in config;
+  - one primary horizon, from the phase-4 gate;
+  - E4+ carries the best of E0–E3; optional E3b (`raw` + `mid_return`) if `raw` wins E0–E2.
+- Architecture: the paper's DeepLOB with its temporal 4×1 convolutions (decision 25), fixed through
+  every experiment.
 - A setting that does not improve on its reference on val is not carried forward. The sequence may
   stop early. The final set is checked by removal: each kept feature is dropped once.
 - Decisions use train and val only. Every experiment is reported, not only the winners, because ten

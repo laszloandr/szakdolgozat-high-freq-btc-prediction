@@ -30,6 +30,7 @@ and this list had missed. The Phase column refers to `implementation-plan.md` §
 | D16 | Evaluation parameters are not bound to the trained model | medium | 6, 7 | open |
 | D17 | Failures are swallowed and output looks complete | medium | 1 (rule), all | in progress (phase 1: runner records failures and writes no output; hygiene test forbids swallowed exceptions and global warning filters) |
 | D18 | Feature column layout is implicit | low | 3, 6 | open |
+| D19 | DeepLOB differs from the paper: no temporal convolutions | high | 6 | open (fix decided 2026-12-08, decision 25) |
 
 Update the Status column (`open` → `in progress` → `done (<commit>)`) at the end of each phase.
 
@@ -341,3 +342,21 @@ level.
 
 **Acceptance test.** The column order in a built feature cache equals the configured layout. A model
 refuses a cache with a different layout.
+
+## D19 — DeepLOB differs from the paper: no temporal convolutions
+
+**Evidence.** Checked on 2026-12-08 against the paper (Zhang, Zohren and Roberts 2019, §IV.B,
+Figs. 3–4). `deeplob_optimized.py:186–196` has three spatial convolutions (1×2, 1×2, 1×10) with
+32 filters and no temporal convolution. The paper follows each of them with two 4×1@16 convolutions
+with zero padding, 16 filters in total per layer. The code's Inception is a four-branch module
+totalling 32 channels (`:112–155`, ratios 0.2/0.4/0.3/0.1); the paper's has three branches of 32
+filters each (1×1→3×1, 1×1→5×1, max-pool→1×1). Before its Inception and LSTM, the old model
+therefore saw each time step's book on its own and mixed time only inside the Inception.
+
+**Required behaviour.** Decision 25 (ADR 0002 A15): the six 4×1 temporal convolutions are restored
+with length-preserving zero padding. Filter counts (16) and the three-branch Inception@32 follow the paper too (decision 25a).
+
+**Acceptance tests.** The layer list and parameter count match ADR 0002 A15. A forward pass keeps
+the time length at every stage. Changing input step `j` changes the convolution output only within
+the receptive field of the six stacked, padded 4×1 kernels, as computed from the padding, and never
+outside the window.

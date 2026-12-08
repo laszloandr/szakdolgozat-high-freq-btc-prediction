@@ -134,14 +134,17 @@ Decided so far:
   volume representations, optional auxiliary features;
 - on 2026-12-08:
   - the splits: train to 2026-07-31, val 08-02 – 09-30, test 10-02 – 12-04, one embargo day each;
-  - the zero-σ rule, the edge rule and the feature storage (ADR 0002 A7–A12).
+  - the zero-σ rule, the edge rule and the feature storage (ADR 0002 A7–A12);
+  - windows inside one UTC day (6), the ablation protocol with directional F1 and 5 seeds (24), and
+    the paper's DeepLOB with its temporal 4×1 convolutions, 16 filters and three-branch
+    Inception (25, 25a) (ADR 0002 A13–A15).
 
 Still open:
-- windows inside one UTC day (6);
 - the σ floor values, from train days;
 - horizon and threshold, from the phase-4 evidence;
 - horizon candidates, decision-point sampling, window length and multi-scale input (18–20);
-- regime handling (21), ablation protocol (24), reference architecture (25);
+- regime handling (21); margin, confidence level and block length of the ablation's retention
+  rule (24);
 - LSTM dropout, batch size;
 - fee, latency and sizing;
 - MLflow;

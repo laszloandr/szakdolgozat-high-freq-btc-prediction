@@ -331,6 +331,8 @@ Kept from the original: three classes by a threshold on the forward return.
 **Valid sample:** the window `[t − 20 s, t]` and the horizon `[t, t + H]` lie in one block. Example
 with H = 30 s: a sample at 12:00:20 needs continuous data from 12:00:00 to 12:00:50. A 5 s outage at
 12:00:35 removes it, because its label would span a period with unknown prices.
+Windows and horizons also stay inside one UTC day (**decided**, decision 6): the loss is about
+0.09 % of samples for 20 s + 60 s, and one day's statistics apply to the whole sample.
 
 **Decision points and stride.** Any valid grid point can be a decision point `t`. The stride says
 which of them become samples:
@@ -359,7 +361,7 @@ same samples, and are scored with exactly the same metrics.
 | `stratified` | random class drawn with train's class frequencies (seeded) | count the classes | the model is better than chance at the right base rates |
 | `persistence` | the direction of the return over the previous `H` | nothing | the model knows more than "the recent move continues" |
 | `imbalance_l1` | level-1 imbalance above / below two cut-offs | choose the cut-offs on val | the model knows more than the single best-known order book signal |
-| **DeepLOB** | CNN (1×2, 1×2, 1×10 convolutions) → Inception (32 channels) → LSTM (64) → 3 classes; float32 on MPS or CPU; optional auxiliary input before the LSTM (below) | gradient descent on train | the result of the thesis |
+| **DeepLOB** | the paper's architecture (decision 25): three convolution blocks, each a spatial convolution (1×2 stride 1×2, 1×2 stride 1×2, 1×10) followed by two temporal 4×1 convolutions, then Inception and an LSTM (64) → 3 classes; float32 on MPS or CPU; optional auxiliary input before the LSTM (below) | gradient descent on train | the result of the thesis |
 
 Why the baselines matter: if 70 % of the samples are FLAT, `majority` scores 70 % accuracy without
 looking at the data, so a DeepLOB at 71 % has learned almost nothing. A model that does not beat
@@ -383,9 +385,20 @@ auxiliary block (100 × K) ─────────────────�
   `4 × 64 × K` weights (for example 1,792 for `K = 7`), which is recorded with each run.
 - One configured implementation, not one copy per experiment.
 
-Kept from the original: DeepLOB's layer structure and Inception channel ratios (in config).
-Open: real dropout on the LSTM (decision 9). To check in phase 6: the paper's temporal (4×1)
-convolutions, which the original code does not have.
+**Reference architecture (decided, decision 25; ADR 0002 A15).** The check against the paper on
+2026-12-08 confirmed that the original code has none of the paper's six temporal 4×1 convolutions
+(two after each spatial convolution). They are restored, with zero padding that keeps the time length
+at 100. Without them the old model saw each time step's book on its own until the Inception module.
+
+The code also differs in two further places:
+- 32 filters instead of the paper's 16;
+- a four-branch 32-channel Inception instead of the paper's three branches of 32 filters.
+
+The paper is followed there too (**decided**, decision 25a). The architecture is fixed before E0 and
+does not change during the experiments.
+
+Kept from the original: the 1×2 / 1×2 / 1×10 spatial structure, Inception, LSTM (64) and the 3-class
+head. Open: real dropout on the LSTM (decision 9).
 
 ## 9. Training (phase 7)
 
@@ -427,12 +440,18 @@ One change per step, so that every difference can be attributed:
   - seeds and metrics.
 
   Any deviation is recorded with the run.
-- **Open (decision 24):**
-  - the val metric that selects;
-  - the rule for "improves": paired by day, with a margin;
-  - the number of seeds per experiment;
-  - the single primary horizon;
-  - what "selected" means for E4+. Proposed: the best of E0–E3 by the selection metric.
+- **Protocol (decided, decision 24; ADR 0002 A14):**
+  - **Selection metric:** directional F1 on val (the mean of UP and DOWN F1). Log-loss, macro F1, MCC
+    and the backtest are reported next to it.
+  - **"Improves":** for each day, the metric is averaged over the seeds. The paired per-day difference
+    against the reference must have a block-bootstrap confidence interval over days whose lower bound
+    exceeds a margin. The margin, the confidence level and the block length are open values.
+  - **Seeds:** 5 per configuration.
+  - **Horizon:** a single primary horizon from the phase-4 gate.
+  - **"Selected" for E4+:** the best of E0–E3. Optional E3b (`raw` + `mid_return`) if `raw` wins
+    E0–E2.
+  - **Scale:** about 70 training runs in all. The time per run is measured first, and the developer
+    starts the long runs.
 - **Caveat:** about ten sequential choices on one val split make the winner's val score optimistic.
   Every experiment is reported, and only the frozen final configuration is scored on test.
 
