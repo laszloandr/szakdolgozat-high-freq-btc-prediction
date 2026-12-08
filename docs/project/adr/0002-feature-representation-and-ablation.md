@@ -167,6 +167,7 @@ so.
     - **"Selected representation" for E4+:** the best of E0–E3 by the selection metric. Optional E3b
       (`raw` + `mid_return`) if `raw` wins E0–E2.
     - **Still open (values):** the margin, the confidence level and the bootstrap block length.
+      Deferred by the developer: the plan for E0 asks for them before any ablation run.
     - **Budget:** 5 seeds × up to 10 experiments, plus removal checks and the R1 arms, is roughly
       70 training runs; with E8 and E9 dropped (A16) about 60. The time per run is measured in
       phase 7 before the sequence starts. The developer starts the long runs.
@@ -334,7 +335,7 @@ features end up in the final model is decided by the experiments in B8.
 | # | Decision | What it is |
 |---|---|---|
 | 15 | the fraction of the train-minimum rolling σ used as the floor | A18 |
-| 24 | margin, confidence level and block length of the retention rule | A14 |
+| 24 | margin, confidence level and block length of the retention rule | A14; asked in the E0 plan |
 | — | horizon, threshold, fees, latency, sizing, batch size, LSTM dropout | unchanged from the plan |
 
 ## Consequences

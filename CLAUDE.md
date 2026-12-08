@@ -147,8 +147,9 @@ Decided so far:
 Still open:
 - horizon and threshold, from the phase-4 evidence;
 - horizon candidates, decision-point sampling, window length and multi-scale input (18–20);
-- the σ floor fraction (15); margin, confidence level and block length of the ablation's
-  retention rule (24);
+- the σ floor fraction (15);
+- margin, confidence level and block length of the ablation's retention rule (24): deferred; the
+  plan for E0 must ask for them before any ablation run;
 - LSTM dropout, batch size;
 - fee, latency and sizing;
 - MLflow;
