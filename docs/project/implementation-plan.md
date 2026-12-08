@@ -8,10 +8,18 @@ Status:
 - Phase 2 done (PR #3): the source changed from lakeapi (Binance) to Bybit's archive; ingest built
   and tested; full period ingested on 2026-12-06 (`adr/0001-bybit-order-book-store.md`).
   `hft.data.gaps` moves to phase 3.
-- Phase 3 built on branch `refactor/phase-3-features` (2026-12-08): `hft.data.gaps`, the
-  `features` stage (grid cache, per-message OFI, per-day statistics) and the `feature_report` stage.
-  It is tested on synthetic days and on real days (a `slow` test, and a 14-day run). The full
-  period and the validity review are still to come. Earlier steps:
+- Phase 3 done on branch `refactor/phase-3-features` (2026-12-08, PR #4, awaiting the developer's
+  merge):
+  - built: `hft.data.gaps`, the `features` stage (grid cache, per-message OFI, per-day statistics)
+    and the `feature_report` stage;
+  - tested on synthetic days and on real days (a `slow` test);
+  - full-period run `20261208T172304Z-d5cf15`: 583 days in 2 min 10 s, a 44 GiB cache;
+  - the validity review found no look-ahead, and its findings are fixed;
+  - every phase-3 decision is taken (ADR 0002 A1–A18).
+
+  Note: the cache key changed with the last code change to `features.represent`, so the next run
+  rebuilds the cache (about 2 minutes), and the old cache directory can then be deleted.
+- Next: phase 4 (labels and threshold evidence). Earlier steps:
   - Decisions 7 (phase-3 values), 8 and 13 were taken on 2026-12-06.
   - Proposals 14–20 were recorded on 2026-12-07 (§6).
   - On 2026-12-07 the developer replaced proposals 16 and 17 with requirements: three price
@@ -408,10 +416,9 @@ This closes D1, D15 and D18.
   volume representations, and the auxiliary columns.
 - Decided on 2026-12-08: 15 (zero-σ rule), 22 (edge rule), 23 (storage), the split dates, the name
   `absolute_ofi_sum`, and `update_count` counting every message (ADR 0002 A7–A12).
-- Decided on 2026-12-08: 6 (windows and horizons inside one UTC day).
-- Still open for this phase:
-  - 21 (regime handling), now unblocked by the split dates;
-  - the σ floor values, set from the phase-3 report on train days.
+- Decided on 2026-12-08: 6 (windows and horizons inside one UTC day); 21 (no special regime
+  handling; `update_count` and `book_age_ms` diagnostics only); the σ floor values (half the
+  train-minimum rolling σ). Nothing is open for this phase.
 
 Builds `hft/data/gaps.py` (gap, `segment` and `valid` mask) as its first item.
 
@@ -484,7 +491,7 @@ Builds `hft/data/gaps.py` (gap, `segment` and `valid` mask) as its first item.
 - The dataset's per-batch representation and z-score equal a direct computation on a synthetic day.
 - Column order matches the schema and the decision-8 layout.
 - No `float16` anywhere.
-- The validity-reviewer agent signs off.
+- The validity-reviewer agent signs off. **Done 2026-12-08** (no look-ahead; findings fixed).
 
 ### Phase 4: Labels and threshold evidence
 **Goal.** Correct labels from raw prices, and the evidence for the user to set the threshold. This

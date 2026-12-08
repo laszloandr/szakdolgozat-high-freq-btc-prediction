@@ -346,7 +346,8 @@ features end up in the final model is decided by the experiments in B8.
 ## Consequences
 
 - Phase 3 builds the block ids, per-message OFI, the grid cache (A9) and the per-representation
-  statistics. OBI and the mid return are computed when samples are read.
+  statistics. OBI and the mid return are computed when samples are read. Implemented on
+  2026-12-08 (PR #4); full-period run `20261208T172304Z-d5cf15`.
 - Phase 6 builds DeepLOB per A15 and adds the auxiliary input path.
 - Phase 7 runs the ablation.
 - The `lob_zscore` and `lob_relative` feature-set names are retired. A configuration is the triple

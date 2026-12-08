@@ -140,7 +140,7 @@ higher after a short time `H`; and if it can, does that make money after costs?
 
 Kept from the original: 10 levels; the order book as the only input.
 
-## 2. Data quality and continuity (built in phase 2; block ids in phase 3)
+## 2. Data quality and continuity (built in phases 2–3)
 
 Three kinds of information say whether data can be trusted. They live in different places:
 
@@ -159,7 +159,7 @@ nothing until 10:00:12.0 (a 5 s gap): everything up to 10:00:07.0 is block 0, ev
 Rule used everywhere downstream: **a sample's input window and its label horizon lie inside one
 block.** Nothing is filled in across a gap.
 
-## 3. One time grid: 200 ms, and what happens between grid points (phase 3)
+## 3. One time grid: 200 ms, and what happens between grid points (built, phase 3)
 
 ### 3.1 The grid (decided, decision 13)
 
@@ -288,7 +288,7 @@ Required before any of them is used as a model input:
      no shift beyond ordinary day-to-day variation, so nothing is rescaled and no day is made warm-up
      again.
 
-## 4. Inputs to DeepLOB (phase 3, used in phases 6–7)
+## 4. Inputs to DeepLOB (cache and statistics built in phase 3; applied when read, phase 5)
 
 The model gets two inputs per sample: the **level block**, a `100 × 40` matrix in the original
 layout, and optionally an **auxiliary block**, `100 × K`. What the numbers in them mean is
