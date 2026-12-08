@@ -83,56 +83,45 @@ A second stage, `feature_report`, writes `report.json` and `report.md`:
 
 ## 2. End-to-end pipeline
 
-```
-Bybit archive: daily snapshot + deltas                                   [built, phase 2]
-        |
-        v
-Order book reconstruction, integrity checks, valid / segment              [built, phase 2]
-        |
-        v
-Order book store: daily Parquet, one row per message, 46 columns          [built, phase 2]
-        |
-        v  phase 3, fixed order                                           [built]
-1. block ids per row (gap > 2 s, segment change, invalid row)
-2. per-message OFI (Cont–Kukanov–Stoikov), only between rows of one block
-3. 200 ms grid: as-of state (last message with ts <= g);
-   interval aggregates over (g - 200 ms, g], only from g's block;
-   edge rule: the first grid point of every block is unusable
-4. feature cache: daily .npy, 46 un-normalised columns
-5. per-day statistics of every representation (one pass)
-        |
-        +------------------------------------------------+
-        |                                                |
-        v  phase 4                                       v  phase 5, on demand per experiment
-Labels (a separate branch, never from features)    Sample index: split days and embargo,
-mid from level-0 ticks -> r = mid(t+H)/mid(t) - 1  window + horizon in one block and one UTC day,
--> UP / FLAT / DOWN by threshold;                  valid label, stride (and offset)
--1 if t+H leaves t's block or day                         |
-labels cache: y.npy                                       v
-        |                                          per batch: read window rows (+1 previous row)
-        |                                          -> price representation (raw / ticks / bps)
-        |                                          -> volume representation (raw / log1p)
-        |                                          -> derived auxiliary columns
-        |                                             (mid_return, obi_l1, obi_l10)
-        |                                          -> select auxiliary columns (model ones only)
-        |                                          -> z-score with day D's statistics (D-5 … D-1)
-        |                                                 |
-        +--------------------+----------------------------+
-                             v
-               DeepLOB (level block 100 x 40, auxiliary block 100 x K) and baselines   [phases 6–7]
-                             v
-               predictions with their own timestamps -> metrics -> backtest            [phases 7–8]
+Three things are stored on disk: the order book store, the feature cache with its daily statistics,
+and (from phase 4) the label cache. Everything else is computed when a batch of samples is read.
+Labels are made from the raw mid of the grid, next to the features and never from them.
+
+```mermaid
+flowchart TD
+    A["Bybit archive<br/>daily snapshot + deltas"] -->|"hft ingest"| B[("Order book store<br/>one row per message")]
+    B -->|"features stage"| C[("Feature cache<br/>200 ms grid, un-normalised")]
+    C -->|"same pass"| S[("Daily statistics<br/>per representation")]
+    C -->|"labels stage, phase 4"| Y[("Label cache")]
+    C --> R["Sample reader, phase 5<br/>windows, representation, z-score"]
+    S --> R
+    Y --> R
+    R --> M["DeepLOB and baselines<br/>phases 6–7"]
+    M --> E["Metrics and backtest<br/>phases 7–8"]
 ```
 
-Corrections to the hypothesis diagram:
-- **Labels come before and beside the normalisation, never after it.** They depend only on the raw
-  mid and never on a representation (D2).
-- **Block ids come first, per row.** Per-message OFI comes next, before resampling. OBI and
-  `mid_return` are computed after resampling, from the grid state.
-- **The statistics are computed once per day for every representation, over all usable grid points
-  of that day.** They are not computed per experiment or per sample.
-- **Sample selection (window, horizon, stride) comes before the per-batch transformation.** The
-  transformation then acts only on the selected windows, plus one previous row for `mid_return`.
+| # | Step | What happens | Result | Status |
+|---|---|---|---|---|
+| 1 | Ingest | Rebuilds the book from snapshot and deltas, checks integrity, marks each row `valid` and numbers `segment` (a new segment after every Bybit restart). | Order book store: daily Parquet, one row per message, 46 columns | built, phase 2 |
+| 2 | Blocks | Splits a day's rows wherever there is a gap > 2 s, a segment change or an invalid row. | Block id per row (in memory) | built, phase 3 |
+| 3 | Per-message OFI | Cont–Kukanov–Stoikov OFI between consecutive rows of one block. It is computed before the grid because one 200 ms interval can hold many messages. | OFI per row (in memory) | built, phase 3 |
+| 4 | 200 ms grid | At each grid point `g`: the book of the last message with `ts ≤ g`; `net_ofi`, `absolute_ofi_sum`, `update_count` and `book_age_ms` over `(g − 200 ms, g]`, from `g`'s block only. The first point of every block is unusable (block id −1). | Feature cache: daily `.npy`, 46 columns | built, phase 3 |
+| 5 | Daily statistics | Count, mean and M2 of every price, volume and auxiliary representation over the day's usable grid points. | `stats/D.json` | built, phase 3 |
+| 6 | Labels | `r = mid(t+H) / mid(t) − 1` from the raw grid mid; UP, FLAT or DOWN by threshold; no label if `t+H` leaves `t`'s block or day. | Label cache | planned, phase 4 |
+| 7 | Sample selection | Days of one split; window and horizon inside one block and one UTC day; a valid label; stride. | Sample index | planned, phase 5 |
+| 8 | Batch transformation | Reads the window rows (plus one earlier row for `mid_return`); applies the price and volume representation; derives `mid_return`, `obi_l1`, `obi_l10`; keeps the model's auxiliary columns; z-scores with the statistics of D−5 … D−1, with the floor on auxiliary columns. | Level block 100 × 40, auxiliary block 100 × K | planned, phase 5 |
+| 9 | Models | DeepLOB and the baselines. | Predictions with their own timestamps | planned, phases 6–7 |
+| 10 | Evaluation | Metrics per split and per day; cost-aware backtest. | Run artifacts | planned, phases 7–8 |
+
+Where this differs from the hypothesis:
+- **Labels are a separate branch, not a step after normalisation.** They depend only on the raw mid
+  and never on a representation (D2).
+- **Block ids come first, then per-message OFI, then the grid.** OBI and `mid_return` are computed
+  from the grid state, when samples are read.
+- **Statistics are computed once per day, for every representation.** Not per experiment or per
+  sample.
+- **Samples are selected before the transformation.** The transformation only touches the selected
+  windows.
 
 ## 3. Normalisation, statistics and floors
 
