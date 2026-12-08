@@ -7,8 +7,8 @@ One loader serves every model. A model declares what it needs (`DataSpec`); it n
 ```
 lob/bybit-spot-BTCUSDT/YYYY-MM-DD.parquet       one file per UTC day; the immutable input
 lob/bybit-spot-BTCUSDT/_manifest/YYYY-MM-DD.json per-day record: source, raw sha256, checks, status
-cache/features/<key>/date=YYYY-MM-DD/{price_ticks.npy,size.npy,aux.npy,ts.npy,mid.npy,block.npy,meta.json}
-cache/features/<key>/stats/<repr>/YYYY-MM-DD.json  per-day sufficient statistics per representation
+cache/features/<key>/date=YYYY-MM-DD/{ts,block,price,size,net_ofi,absolute_ofi_sum,update_count,book_age_ms}.npy, meta.json
+cache/features/<key>/stats/YYYY-MM-DD.json       per-day sufficient statistics, every representation
 cache/labels/<key>/date=YYYY-MM-DD/{y.npy,meta.json}   separate cache: a label change does not rebuild features
 runs/<run_id>/                                   one directory per run (pipeline or ingest)
 scratch/                                         ad-hoc output from notebooks; never read by the pipeline
@@ -21,10 +21,10 @@ scratch/                                         ad-hoc output from notebooks; n
 - `<key>` is the runner's stage key (`src/hft/runner/cache.py`): a hash of the stage's config
   section, the upstream keys or input day identities, and the stage's source code. Changing any of
   them creates a new directory; nothing is overwritten.
-- The feature cache holds the **representation-independent** grid (proposed, decision 23). The price
-  and volume representation and the z-score are applied when samples are read, with statistics cached
-  per representation. The alternative, one normalised cache per experiment, costs about 40 GB per
-  variant (187 GB free on 2026-12-06).
+- The feature cache holds the **representation-independent, un-normalised** grid (decision 23,
+  2026-12-08; ADR 0002 A9). The price and volume representation, the derived auxiliary columns and
+  the z-score are applied when samples are read. There is no normalised cache per experiment; one
+  would cost about 40 GB per variant (187 GB free on 2026-12-06).
 
 ## Source
 
@@ -78,7 +78,7 @@ grid below (decision 13, decided 2026-12-06).
 - Grid points inside a gap get block −1 (see Gaps) and are never used.
 - Grid point `g` summarises the interval `(g − grid_ms, g]` with the aggregates below, so that
   information from the messages the end-of-interval state drops is kept.
-- Edge rule (proposed, decision 22): a grid point is usable only if the previous grid point is in
+- Edge rule (decision 22, 2026-12-08): a grid point is usable only if the previous grid point is in
   the same block; the first grid point of every block gets −1. The rule does not depend on the
   feature configuration, so every experiment sees the same samples.
 
@@ -118,8 +118,8 @@ Per grid interval `(g − grid_ms, g]`, using the messages of `g`'s block only:
 | Column | Definition |
 |---|---|
 | `net_ofi` | sum of `OFI[n]` |
-| `abs_ofi` | sum of `abs(OFI[n])` |
-| `update_count` | number of messages (observed publication activity, not the number of market events) |
+| `absolute_ofi_sum` | sum of `abs(OFI[n])` |
+| `update_count` | number of messages, including those that change only levels below the top 10 (22–23 % of messages on the measured days). Observed publication activity, not the number of market events (decision 2026-12-08). |
 | `book_age_ms` | `g` minus the `ts` of the as-of message (a diagnostic first) |
 
 - Inside a block, an interval with no message is an observation. Bybit skips an interval only when
@@ -207,20 +207,40 @@ user before implementing volume in `bars()`.
 
 ## Feature cache and `WindowDataset`
 
-- One row per grid point (proposed layout, decision 23):
-  - `price_ticks.npy` int32 `[n, 2·depth]`: prices as integer ticks (at most about 1.3 million); exact;
-  - `size.npy` float32 `[n, 2·depth]`;
-  - `aux.npy` float32 `[n, n_aux]`: every auxiliary column of the schema, raw (not normalised);
-  - `ts.npy` int64 ns (the grid point);
-  - `mid.npy` float64: the raw mid of the as-of row;
-  - `block.npy` int32: −1 means unusable.
+Decision 23 (2026-12-08). One directory per day, `.npy` files read as memmaps. **Every grid point**
+from the first grid point at or after the day's first `ts` to the last one at or before its last
+`ts` is stored, including points in gaps (block −1). Index `j` therefore always means
+`first + j × grid_ms`, and a horizon `H` is `H / grid_ms` index steps.
 
-  The labels are `y.npy` int8 in the separate `labels/` cache, where `-1` means no valid label. The
-  files are opened with `np.load(..., mmap_mode="r")`, and `meta.json` names every column in order.
-- The dataset holds an index of valid end positions `j`. Sample `j` reads rows `j-W+1 … j`, applies the
-  configured representation and the z-score of that day's statistics, and returns the level block,
-  the selected auxiliary columns, `y[j]` and `ts[j]` (the decision time). It never copies the full
-  array.
+| File | Type, shape | Content |
+|---|---|---|
+| `ts.npy` | int64 `[n]` | the grid point, ns UTC |
+| `block.npy` | int32 `[n]` | block id; −1 = unusable (gap, invalid row, first point of a block) |
+| `price.npy` | int32 `[n, 2·depth]` | `ask_{i}_price`, `bid_{i}_price` as integer ticks of the as-of row; exact (at most about 1.3 million) |
+| `size.npy` | float32 `[n, 2·depth]` | `ask_{i}_size`, `bid_{i}_size` of the as-of row, BTC |
+| `net_ofi.npy`, `absolute_ofi_sum.npy` | float32 `[n]` | interval aggregates (see above), from float64 per-message OFI |
+| `update_count.npy`, `book_age_ms.npy` | int32 `[n]` | interval aggregates |
+
+- 46 columns, about 188 bytes per point: about 81 MB a day and 47 GB for the 583 days. A size check
+  against free disk runs before building.
+- `meta.json` names the columns of `price` and `size` in order, the tick, `grid_ms`, `depth`, the gap
+  threshold and the schema version.
+- Nothing in the cache is normalised or representation-specific.
+- **Not stored; computed when read**, by one pure function in `hft.features.represent`:
+  - mid = `(ask_0 + bid_0) × tick / 2` from the level-0 ticks. It is exact, in half-ticks, and is the
+    same value as the raw `(bid_0_price + ask_0_price) / 2`;
+  - `mid_return`, `obi_l1`, `obi_l10`;
+  - every price and volume representation.
+- Sizes are float32: about 7 significant digits. Above about 10 BTC the 6th decimal is not exact,
+  which is below the precision of the float32 model.
+
+The labels are `y.npy` int8 in the separate `labels/` cache, where `-1` means no valid label.
+
+- The dataset holds an index of valid end positions `j`. Sample `j` reads rows `j-W … j`: the window
+  `j-W+1 … j` plus one row before it, which `mid_return` needs. The edge rule guarantees that this row
+  is in the same block. The dataset then applies the configured representation, computes the
+  selected derived columns, applies the z-score of that day's statistics, and returns the level
+  block, the auxiliary block, `y[j]` and `ts[j]` (the decision time). It never copies the full array.
 - The representation code is one pure function in `hft.features`, used both by the statistics stage
   and by the dataset. A test checks that the dataset's output equals a directly computed normalised
   array on a synthetic day.
@@ -230,10 +250,10 @@ user before implementing volume in `bars()`.
 - `stride` subsamples the index, not the array: every grid point still appears in the input of up to
   `W` windows; the stride only decides which points become decision points. With decision 19, train
   uses a new seeded offset per epoch and val, test and the backtest use every valid point.
-- Size check before building: about 160 bytes per grid point for prices and sizes, plus 4 bytes per
-  auxiliary column and 20 bytes for `ts`, `mid` and `block`: about 90 MB a day and about 52 GB for the
-  whole period with all seven auxiliary columns. It is compared with the free disk. The arrays stay
-  memmaps; the whole array is never moved to the device.
+- The arrays stay memmaps; the whole array is never moved to the device. The train days (about
+  37 GB) exceed the 24 GB of memory, so random windows are read from disk. Throughput is measured in
+  phase 5 before any optimisation; Parquet or a day-shuffle is considered only if the disk turns out
+  to be the bottleneck.
 
 ## Input representation
 
@@ -259,9 +279,10 @@ Auxiliary columns, schema order:
 | `mid_return` | `mid[j] / mid[j−1] − 1` between neighbouring grid points of one block, from Float64 mid |
 | `obi_l1` | `(bid_0_size − ask_0_size) / (bid_0_size + ask_0_size)`, raw sizes |
 | `obi_l10` | the same with sizes summed over levels 0 … depth−1 |
-| `net_ofi`, `abs_ofi`, `update_count`, `book_age_ms` | see "Per-message OFI and interval aggregates" |
+| `net_ofi`, `absolute_ofi_sum`, `update_count`, `book_age_ms` | see "Per-message OFI and interval aggregates" |
 
-- `mid` is the raw `(bid_0_price + ask_0_price) / 2` of the as-of row, the same as for the labels.
+- `mid` is the raw `(bid_0_price + ask_0_price) / 2` of the as-of row, computed from the level-0
+  ticks, the same as for the labels.
 - Absolute USD distance (`price − mid`) is not an option: with a constant tick it equals
   `0.1 × ticks`, and the z-score makes the two identical.
 - Representations are never combined in one tensor (ADR 0002, Rejected).
@@ -275,19 +296,31 @@ Auxiliary columns, schema order:
 - Every column is scaled: `(x − mean) / std`.
 - Level block: statistics per kind (decision 14): one mean/std over all price columns, one over all
   size columns. Auxiliary columns: one pair per column.
-- Zero or near-zero std (decision 15, proposed): the level block fails the stage on σ = 0 or a
-  non-finite σ; an auxiliary column is scaled by `max(std, sigma_floor[col])` with a per-column floor
-  in its own unit, and each day on which the floor binds is recorded in the statistics.
+- Zero or near-zero std (decision 15, 2026-12-08):
+  - the level block fails the stage on σ = 0 or a non-finite σ;
+  - an auxiliary column is scaled by `max(std, sigma_floor[col])`, with a per-column floor in its own
+    unit, and each day on which the floor binds is recorded in the statistics;
+  - the floor values are chosen from train days only.
 - Days without `k` prior days are warm-up: they provide statistics, never samples.
-- Per-day sufficient statistics (count, mean, M2) are cached per representation and merged with the
-  pairwise (Chan) formula, which stays exact for prices near 10⁵.
+- Per-day sufficient statistics (count, mean, M2) over the day's usable grid points are computed in
+  one pass for every representation:
+  - price `raw`, `ticks` and `bps`, each pooled over its 20 columns;
+  - size `raw` and `log1p`, each pooled over its 20 columns;
+  - each auxiliary column, the derived ones included.
+
+  They are cached as one small file per day and merged with the pairwise (Chan) formula, which stays
+  exact for prices near 10⁵.
+- These are causal online statistics: day D uses only the inputs of days before D, as a live system
+  would. They are not fitted on a split, so they run on every day, val and test included
+  (`.claude/rules/data-separation.md`).
 - The days 2026-03-19 … 03-23 are normalised with statistics that span the publication switch
   (decision 21).
 
 ## Labels (`hft.labels`)
 
-- Input: raw `mid = (bid_0_price + ask_0_price) / 2` in Float64, from `mid.npy` (the as-of row of each
-  grid point), never from `X`.
+- Input: raw `mid = (bid_0_price + ask_0_price) / 2` in Float64, computed from the level-0 ticks of the
+  feature cache (the as-of row of each grid point). Never from a representation or a normalised
+  value.
 - Decision time is the grid point `t`. The future price is the mid at grid point `t + horizon`, which
   must be in the same block as `t`; otherwise the label is `-1`.
 - Label rules are in `evaluation-protocol.md`; label values are config.

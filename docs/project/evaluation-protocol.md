@@ -15,7 +15,14 @@ This skill defines **rules**. Every value (date ranges, horizon, threshold, fees
 - Warm-up days feed normalisation statistics only; they never produce training samples.
 - Design (ADR 0002 B11): train contains both Bybit publication regimes (200 ms before 2026-03-19,
   100 ms from then on); val and test lie in the 100 ms regime, the conditions the result is claimed
-  for. The dates are config values set by the developer.
+  for. The dates are config values set by the developer. Set on 2026-12-08 (ADR 0002 A12):
+  - train 2025-05-06 – 2026-07-31, after 5 warm-up days;
+  - embargo 2026-08-01;
+  - val 2026-08-02 – 09-30;
+  - embargo 2026-10-01;
+  - test 2026-10-02 – 12-04.
+- The 5-day rolling normalisation is a causal online statistic and runs on every day. Values chosen
+  once from data (σ floors, threshold, cut-offs) come from train.
 - Full-period diagnostics may document the data. Every data-derived modelling choice (features,
   rescaling, normalisation, σ floors, threshold) comes from train and is judged on val
   (`.claude/rules/data-separation.md`).
@@ -112,7 +119,7 @@ changes one setting against its reference:
 | E4 | selected | `log1p` | `mid_return` | selected reference |
 | E5 | selected | `log1p` | + `obi_l1`, `obi_l10` | E4 |
 | E6 | selected | `log1p` | + `net_ofi` | E5 |
-| E7 | selected | `log1p` | + `abs_ofi` | E6 |
+| E7 | selected | `log1p` | + `absolute_ofi_sum` | E6 |
 | E8 | selected | `log1p` | + `update_count` | E7 |
 | E9 | selected | `log1p` | + `book_age_ms`, only if the regime report justifies it | E8 |
 

@@ -90,7 +90,8 @@ The `hft run` pipeline has no real stages yet; they are added from phase 3 onwar
 - Labels come from raw Float64 mid over a time horizon. They never come from features (D2, D15).
 - Windows and horizons never span a gap (D3).
 - Splits are by date with an embargo. Only `hft eval --final` may read the test split (D4). Train
-  contains both Bybit publication regimes; val and test lie in the 100 ms regime (ADR 0002).
+  (to 2026-07-31) contains both Bybit publication regimes; val (2026-08-02 – 09-30) and test
+  (2026-10-02 – 12-04) lie in the 100 ms regime (ADR 0002 A12).
 - Full-period diagnostics only describe the data. Every data-derived modelling choice comes from train
   and is judged on val (`.claude/rules/data-separation.md`).
 - Predictions carry their own timestamps; nothing is aligned by position (D14).
@@ -122,18 +123,26 @@ The `hft run` pipeline has no real stages yet; they are added from phase 3 onwar
 
 ## Decisions that belong to the developer
 
-Open decisions are listed in `docs/project/implementation-plan.md` §6. Among them:
-- split dates and embargo (data range, data root, clock and ingest gap threshold were decided on
-  2026-12-05; grid 200 ms, `k` = 5, depth 10, window gap threshold 2 s, window 100, train stride 5 and
-  the per-level input layout on 2026-12-06);
-- horizon and threshold (from the phase-4 evidence);
-- zero-σ handling and per-column floors (decision 15; `norm_scope` per kind was decided on
-  2026-12-07); horizon candidates, decision-point sampling, window length and multi-scale input
-  (18–20); regime handling, edge rule, feature storage, ablation protocol and reference
-  architecture (21–25). Decisions 16–17 became requirements on 2026-12-07
-  (three price and two volume representations, optional auxiliary features; ADR 0002);
-- LSTM dropout;
-- batch size;
+All decisions are listed in `docs/project/implementation-plan.md` §6; those behind the features and
+the experiments are also in ADR 0002.
+
+Decided so far:
+- on 2026-12-05: data range, data root, clock and ingest gap threshold;
+- on 2026-12-06: grid 200 ms, `k` = 5, depth 10, window gap threshold 2 s, window 100, train stride 5
+  and the per-level input layout;
+- on 2026-12-07: `norm_scope` per kind. Decisions 16–17 became requirements: three price and two
+  volume representations, optional auxiliary features;
+- on 2026-12-08:
+  - the splits: train to 2026-07-31, val 08-02 – 09-30, test 10-02 – 12-04, one embargo day each;
+  - the zero-σ rule, the edge rule and the feature storage (ADR 0002 A7–A12).
+
+Still open:
+- windows inside one UTC day (6);
+- the σ floor values, from train days;
+- horizon and threshold, from the phase-4 evidence;
+- horizon candidates, decision-point sampling, window length and multi-scale input (18–20);
+- regime handling (21), ablation protocol (24), reference architecture (25);
+- LSTM dropout, batch size;
 - fee, latency and sizing;
 - MLflow;
 - a trades source for traded volume.

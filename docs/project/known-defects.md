@@ -293,7 +293,7 @@ loss. Moving the labels to raw mid (D2) inside this loader would turn every 2025
 
 **Acceptance tests.**
 - A label computed at a price of 90,000 is finite and correct.
-- `mid.npy` is float64.
+- The mid used for labels is float64 (computed from the cached level-0 ticks).
 - The hygiene grep finds no `float16`.
 
 ## D16 — Evaluation parameters are not bound to the trained model

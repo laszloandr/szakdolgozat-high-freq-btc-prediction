@@ -1,9 +1,10 @@
 # ADR 0002: Time grid, causal normalisation, input representations and the ablation framework
 
-- **Status:** partly accepted, 2026-12-07.
-  - Section A: decided by the developer on 2026-12-06 (item 6: 2026-12-07).
+- **Status:** partly accepted, 2026-12-08.
+  - Section A: decided by the developer: items 1–5 on 2026-12-06, item 6 on 2026-12-07, items 7–12
+    on 2026-12-08.
   - Section B: the developer's requirements of 2026-12-07.
-  - Section C: proposals that still need the developer's approval.
+  - Section C: proposals and experiments that still need the developer's approval.
   - Section D: open values.
 - **Deciders:** the developer (decisions, values and requirements), Claude (evidence, wording and
   proposals).
@@ -78,6 +79,74 @@ so.
    for all its price columns and one for all its size columns. A single shift and scale per kind
    keeps the levels in order and the distances between them in proportion. Every auxiliary column
    gets its own pair.
+7. **Edge rule (decision 22, 2026-12-08).**
+   - A grid point is usable only if the previous grid point is in the same block, so the first grid
+     point of every block gets block −1.
+   - Its interval may contain the block's first row, whose OFI is undefined, and its mid return would
+     need a point from another block.
+   - The rule is the same for every feature configuration, so **all experiments see exactly the same
+     samples**, which a paired comparison needs. Cost: one point per block, a few hundred in all.
+   - Inside a block, an interval without a message is a real observation: Bybit skips an interval
+     only when the book did not change. There `update_count = 0`, `net_ofi = absolute_ofi_sum = 0`,
+     and `book_age_ms` grows. This is not missing data; points outside a block are never zero-filled.
+8. **Zero or near-zero σ (decision 15, 2026-12-08).**
+   - Level block (per kind): σ = 0 or a non-finite σ fails the stage. Pooled over 20 columns and 5
+     days, only broken data can cause it.
+   - Auxiliary columns can legitimately be (nearly) constant. Each enabled one is scaled by
+     `max(std, sigma_floor[col])`, with a floor in its own unit, and config validation requires a
+     floor for every enabled column.
+   - A day on which a floor binds is recorded in its statistics and in the stage report.
+   - The floor values are the developer's. They are set from the phase-3 report on **train days
+     only**: per column, the distribution of the 5-day rolling σ (the σ the floor is compared with),
+     next to the single-day σ.
+9. **Feature storage (decision 23, 2026-12-08).** One representation-independent, un-normalised grid
+   cache, written once per day as `.npy` files, read as memmaps:
+   - every grid point from the day's first to last `ts`, including points in gaps, so that index `j`
+     always means `first + j × 200 ms`;
+   - 46 columns:
+     - `ts` (int64 ns, the grid point);
+     - `block` (int32, −1 = unusable);
+     - `ask_{i}_price`, `bid_{i}_price` as int32 ticks (20);
+     - `ask_{i}_size`, `bid_{i}_size` as float32 (20);
+     - `net_ofi`, `absolute_ofi_sum` (float32);
+     - `update_count`, `book_age_ms` (int32).
+   - About 188 bytes per point, 81 MB a day, 47 GB for the period.
+   - **Not stored, computed when read:** mid (from the level-0 ticks), `mid_return`, `obi_l1`,
+     `obi_l10`, and every price and volume representation. One source of truth, nothing to keep in
+     sync.
+   - Per-day sufficient statistics for every representation (price `raw`/`ticks`/`bps`, size
+     `raw`/`log1p`, each auxiliary column) are computed in one pass over the usable grid points and
+     cached as small files. The z-score for day D merges D−5 … D−1.
+   - Ticks are exact, because the tick grid is verified. Sizes in float32 lose only digits below the
+     float32 model's own precision; strictly lossless int64 micro-BTC would cost about 20 GB more.
+   - `.npy` rather than Parquet: training reads random windows from about 450 days (about 37 GB),
+     more than the 24 GB of memory. A memmap reads only the touched pages; Parquet would decompress
+     whole row groups. Revisit only if the phase-6 throughput measurement shows the disk is the
+     bottleneck.
+10. **Naming (2026-12-08).** The sum of absolute per-message OFI is `absolute_ofi_sum`. Level columns
+    follow the store's pattern `ask_{i}_price`.
+11. **`update_count` counts every message in the interval (2026-12-08)**, including the 22–23 % of
+    messages that change only levels below the top 10, measured on two days. It measures observed
+    publication activity, as B2 defines it. The phase-3 report also shows the count of messages that
+    changed the top 10.
+12. **Splits (2026-12-08).**
+
+    | Part | Dates | Days |
+    |---|---|---|
+    | warm-up | 2025-05-01 – 05-05 | 5 |
+    | train | 2025-05-06 – 2026-07-31 | 452; 135 of them in the 100 ms regime |
+    | embargo | 2026-08-01 | 1 |
+    | val | 2026-08-02 – 09-30 | 60 |
+    | embargo | 2026-10-01 | 1 |
+    | test | 2026-10-02 – 12-04 | 64 |
+
+    - Train contains both regimes; val and test lie in the 100 ms regime (B11).
+    - Nothing from 2026-08-01 on is used for training.
+    - Val is large enough for repeated paired per-day comparisons, and test for a daily mean ± std
+      and a daily Sharpe.
+    - Descriptive only, not a reason for the boundaries: test covers a calmer October and the
+      November–December decline (mid down to 41,863 $ on 2026-12-04).
+    - The dates go into the split config. Code holds none.
 
 ## B. Requirements of 2026-12-07 (developer)
 
@@ -113,12 +182,12 @@ features end up in the final model is decided by the experiments in B8.
    not only changes of size at a fixed price. The formulas are in `data-contract.md`.
 4. **Interval aggregates per grid interval `(g − 200 ms, g]`:**
    - `net_ofi`;
-   - `abs_ofi`, the sum of the absolute per-message OFI values;
+   - `absolute_ofi_sum`, the sum of the absolute per-message OFI values;
    - `update_count`;
    - `book_age_ms`.
 
    They are never computed across a block boundary. No-information is never written as zero activity;
-   the rule for this is C1.
+   the rule for this is A7.
 5. **Three price representations, one per trained model; never combined in one tensor:**
    - `raw`: the price;
    - `ticks`: `(price − mid) / tick`;
@@ -161,54 +230,35 @@ features end up in the final model is decided by the experiments in B8.
      days. Feature selection, rescaling, normalisation and σ floors are among them. The choices are
      judged on val, and the test period informs none of them (`.claude/rules/data-separation.md`).
    - `book_age_ms` is a diagnostic first.
-11. **Split design.** The split dates are chosen so that train contains both regimes, and val and test
-    lie in the 100 ms regime, preferably. The dates themselves are the developer's values.
-    Decision 21 is finalised after the split dates are set.
 10. **Everything is configurable.** Each representation and auxiliary feature is selected in the
     `features` config. The column order is a fixed schema written to `meta.json`. Every experiment
     records its full feature config.
+11. **Split design.** The split dates are chosen so that train contains both regimes, and val and test
+    lie in the 100 ms regime, preferably. The dates themselves are the developer's values (set in A12).
+    Decision 21 is finalised after the split dates are set.
 
 ## C. Proposed: needs the developer's approval
 
-1. **Edge rule (decision 22).**
-   - A grid point is usable only if the previous grid point is in the same block. The first grid
-     point of every block is excluded.
-   - Its interval may contain the block's first row, whose OFI is undefined, and its mid return would
-     need a point from another block.
-   - The rule applies to every feature configuration, so **all experiments see exactly the same
-     samples**, which a paired comparison needs. Cost: one point per block, a few hundred in all.
-   - Inside a block, an interval without a message is a real observation: Bybit skips an interval
-     only when the book did not change. There `update_count = 0`, `net_ofi = abs_ofi = 0`, and
-     `book_age_ms` grows; this is not missing data.
-2. **Storage (decision 23).**
-   - Store the representation-independent grid once:
-     - prices as integer ticks;
-     - sizes as float32;
-     - raw mid as float64;
-     - `ts`, block id and the raw auxiliary columns.
-   - Apply the representation and the z-score in the loader, per batch, with per-representation
-     statistics that are cached as small files.
-   - A normalised cache per experiment would take about 40 GB each, against 187 GB of free disk.
-3. **Regime handling (decision 21).**
-   - Finalised after the split dates are set; the evidence comes from train days only.
+1. **Regime handling (decision 21).**
+   - The split dates are set (A12). The evidence comes from train days only.
    - Measure first.
    - The statistics of the five days after 2026-03-19 mix the two regimes. Options:
      - use those days without special handling;
      - make them warm-up again;
      - express `update_count` as a share of the interval's publication capacity (1 message before
        the switch, 2 after).
-4. **Ablation protocol (decision 24).** Fix these before E0:
+2. **Ablation protocol (decision 24).** Fix these before E0:
    - the selection metric;
    - the retention rule (a paired, day-level comparison with a margin);
    - the number of seeds;
    - one primary horizon;
    - which representation E4+ carries. Proposed: the best of E0–E3 by the selection metric.
-5. **Reference architecture (decision 25).** E0 fixes the architecture for every later experiment. If
+3. **Reference architecture (decision 25).** E0 fixes the architecture for every later experiment. If
    the phase-6 comparison with the paper finds missing temporal (4×1) convolutions, the developer
    chooses the code as it is or the paper's version before E0, not between experiments.
-6. **Training-period experiment (R1, proposed by the developer).**
-   - Train on both regimes, or on the 100 ms regime only, with identical val days and everything else
-     equal.
+4. **Training-period experiment (R1, proposed by the developer).**
+   - Train on both regimes (452 days), or on the 100 ms regime only (2026-03-24 – 07-31, 130 days after
+     a warm-up of 2026-03-19 – 03-23), with identical val days and everything else equal.
    - It shows whether the older data adds predictive value or a harmful distribution shift.
    - Caveat: the 100 ms-only arm also has fewer training days, so the regime effect and the data-size
      effect are confounded. An optional third arm separates them: both regimes, subsampled to the same
@@ -219,14 +269,14 @@ features end up in the final model is decided by the experiments in B8.
 | # | Decision | What it is |
 |---|---|---|
 | 6 | Windows inside one UTC day | recommended yes. Per-day statistics also assume one day per window |
-| 15 | Zero or near-zero σ | proposed: level block: σ = 0 or non-finite fails the stage (data error); auxiliary columns: `max(std, sigma_floor[col])` with a per-column floor in the column's own unit, a value from the developer, and every day on which the floor binds recorded. Floor values after the phase-3 regime report shows, per column, the distribution of the 5-day rolling σ (the σ the floor is applied to) next to the single-day σ, computed on **train days only** (no val or test information) |
-| 21–25 | see C | |
-| — | split dates (within the design of B11), embargo, horizon, threshold, fees, latency, sizing, batch size, LSTM dropout | unchanged from the plan |
+| 15 | σ floor values per auxiliary column | the rule is decided (A8); the values follow the phase-3 report on train days |
+| 21, 24, 25 | see C | |
+| — | horizon, threshold, fees, latency, sizing, batch size, LSTM dropout | unchanged from the plan |
 
 ## Consequences
 
-- Phase 3 builds the grid, the block ids, per-message OFI, the interval aggregates, OBI, the mid
-  return and the per-representation statistics.
+- Phase 3 builds the block ids, per-message OFI, the grid cache (A9) and the per-representation
+  statistics. OBI and the mid return are computed when samples are read.
 - Phase 6 adds the auxiliary input path.
 - Phase 7 runs the ablation.
 - The `lob_zscore` and `lob_relative` feature-set names are retired. A configuration is the triple

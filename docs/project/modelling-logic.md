@@ -79,7 +79,7 @@ Example, 100 ms period:
 - **Why `ts ≤ g` is causal:** at 12:00:00.4 a trader can only know messages published by
   12:00:00.4. Taking the message of 12:00:00.502 would use information from the future.
 - Grid points inside a gap (> 2 s without a message) get no block (section 2) and are never used.
-- **Edge rule (proposed, decision 22):** a grid point is usable only if the previous grid point is in
+- **Edge rule (decided, decision 22):** a grid point is usable only if the previous grid point is in
   the same block, so the first grid point of every block is dropped. Its interval may hold the block's
   first message, whose OFI is undefined, and its mid return would need a point from another block.
   The rule is the same for every feature configuration, so every experiment sees exactly the same
@@ -98,7 +98,7 @@ same interval is invisible in that state. Example, best prices unchanged through
 
 The states at 12:00:00.0 and 12:00:00.2 are identical, so the snapshots alone show nothing. In fact
 10 BTC were added at the bid and 3 BTC removed at the ask, then all of it reversed. The interval
-aggregates in section 3.4 keep this: `net_ofi = 0`, `abs_ofi = 26`, `update_count = 2`, closing
+aggregates in section 3.4 keep this: `net_ofi = 0`, `absolute_ofi_sum = 26`, `update_count = 2`, closing
 OBI = 0.
 
 ### 3.3 Order flow imbalance, per message (required)
@@ -138,12 +138,12 @@ For each grid interval `(g − 200 ms, g]`, using only messages of `g`'s block:
 | Column | Definition | Kind |
 |---|---|---|
 | `net_ofi` | `Σ OFIₙ` over the interval's messages | flow, signed |
-| `abs_ofi` | `Σ |OFIₙ|` | flow magnitude |
-| `update_count` | number of messages in the interval | publication activity, **not** event count |
+| `absolute_ofi_sum` | `Σ |OFIₙ|` | flow magnitude |
+| `update_count` | number of messages in the interval, including those that change only levels below the top 10 (22–23 % of messages on measured days) | publication activity, **not** event count |
 | `book_age_ms` | `g − ts` of the as-of message | diagnostic first (section 3.5) |
 
 - **An empty interval inside a block is an observation, not a gap.** Bybit skips an interval only
-  when the book did not change. So `update_count = 0`, `net_ofi = abs_ofi = 0`, and `book_age_ms`
+  when the book did not change. So `update_count = 0`, `net_ofi = absolute_ofi_sum = 0`, and `book_age_ms`
   grows, all of which is true.
 - **Missing information is never written as zero activity.** Grid points in a gap, before a block's
   first message or at a block's first grid point (decision 22) have block −1 and are never used.
@@ -156,7 +156,7 @@ mean:
 
 - `update_count` roughly doubles, so a higher count can mean "Bybit publishes more often" rather than
   "the market is busier".
-- `abs_ofi` may change scale: with more, smaller messages, fewer opposite movements within one
+- `absolute_ofi_sum` may change scale: with more, smaller messages, fewer opposite movements within one
   message cancel each other.
 - `book_age_ms` is bounded by about 200 ms before the switch and about 100 ms after it in busy
   periods.
@@ -173,7 +173,7 @@ Required before any of them is used as a model input:
    features predict which regime a day belongs to?
 4. Report predictive results per regime where the splits allow it (train; val and test lie in the
    100 ms regime).
-5. Decision 21 is finalised after the split dates are set.
+5. Decision 21 is finalised now that the split dates are set (section 6).
 
 `book_age_ms` is a diagnostic. It enters the model only if this analysis and the E9 experiment justify
 it.
@@ -222,7 +222,7 @@ the price columns and of the size columns does.
 | `mid_return` | `mid[t] / mid[t−1] − 1` between neighbouring grid points of one block, from raw Float64 mid | grid |
 | `obi_l1` | `(bid_0_size − ask_0_size) / (bid_0_size + ask_0_size)` | as-of state |
 | `obi_l10` | the same with sizes summed over levels 0–9 | as-of state |
-| `net_ofi`, `abs_ofi`, `update_count`, `book_age_ms` | section 3.4 | per-message rows |
+| `net_ofi`, `absolute_ofi_sum`, `update_count`, `book_age_ms` | section 3.4 | per-message rows |
 
 - **Why `mid_return` is needed with `ticks` or `bps`:** relative prices remove the price level. If mid
   goes 60,000 → 60,010 → 60,020 and the ask stays 1 $ above it, the level block is identical at the
@@ -243,7 +243,7 @@ the price columns and of the size columns does.
   (ask_9 > … > ask_0 > bid_0 > … > bid_9) and the distances between levels keep their ratios. Per
   column would shift every level to mean 0 separately and erase the ladder. Auxiliary columns get one
   pair each: they are different quantities.
-- **Zero or near-zero std (proposed, decision 15).** A zero std is a data error only for the raw book:
+- **Zero or near-zero std (decided, decision 15; the floor values are open).** A zero std is a data error only for the raw book:
   pooled over 20 prices or 20 sizes and 5 days it cannot be 0 unless the data is broken, so the stage
   fails. An auxiliary column can legitimately be (nearly) constant, for example `update_count` with
   perfectly regular publication or `book_age_ms` with messages exactly on the grid. It is scaled by
@@ -252,9 +252,15 @@ the price columns and of the size columns does.
   each day and compared with the floor, next to the single-day std. The floors are chosen from **train
   days only**, so no val or test information enters the normalisation. A day on which a floor binds is
   recorded, not hidden.
-- Stored per day: the representation-independent grid (raw mid in Float64 for the labels, `ts`, block
-  id, prices, sizes, auxiliary columns). The representation and the z-score are applied when samples
-  are read (**proposed**, decision 23).
+- **Storage (decided, decision 23).** Stored per day: one un-normalised, representation-independent
+  grid in `.npy` files, 46 columns, about 47 GB in all. It holds `ts`, the block id, 20 prices as
+  integer ticks, 20 sizes, `net_ofi`, `absolute_ofi_sum`, `update_count` and `book_age_ms`.
+  - Computed when samples are read: the mid (from the level-0 ticks, exactly the raw mid that the
+    labels use), `mid_return`, OBI, the representation and the z-score.
+  - The per-day statistics for every representation are computed in one pass.
+  - These rolling statistics are causal (only earlier days), so they are computed for every day, val
+    and test included. That is not leakage, because a live system would do the same. Values chosen
+    once from data, such as the σ floors and the label threshold, come from train only.
 
 Kept from the original: pooled statistics from the previous `k` days, `k = 5`.
 
@@ -285,15 +291,29 @@ Kept from the original: three classes by a threshold on the forward return.
 
 ## 6. Splits (phases 4–5)
 
-- By date, in time order: warm-up → train → val → test. Dates are **open**.
+- By date, in time order (**decided 2026-12-08**):
+
+  | Part | Dates | Days |
+  |---|---|---|
+  | warm-up | 2025-05-01 – 05-05 | 5 |
+  | train | 2025-05-06 – 2026-07-31 | 452 (135 in the 100 ms regime) |
+  | embargo | 2026-08-01 | 1 |
+  | val | 2026-08-02 – 09-30 | 60 |
+  | embargo | 2026-10-01 | 1 |
+  | test | 2026-10-02 – 12-04 | 64 |
+
+  Nothing from 2026-08-01 on is used for training. 60 val days allow repeated paired per-day
+  comparisons; 64 test days give a daily mean ± std and a daily Sharpe.
 - **Design (required):** train contains both publication regimes; val and test lie in the 100 ms
   regime (from 2026-03-19), the conditions a result is claimed for.
 - Full-period diagnostics may describe the data. Every data-derived modelling choice comes from train
   and is judged on val (`.claude/rules/data-separation.md`).
-- **Proposed experiment R1:** train on both regimes against the 100 ms regime only, with the same val
-  days, to see whether the older data helps or shifts the distribution harmfully. An optional third
-  arm uses both regimes with the same number of training days as the 100 ms-only arm, so that less
-  data is not mistaken for a regime effect.
+- **Proposed experiment R1:**
+  - train on both regimes (452 days) against the 100 ms regime only (2026-03-24 – 07-31, 130 days
+    after 5 warm-up days), with the same val days;
+  - it shows whether the older data helps or shifts the distribution harmfully;
+  - an optional third arm uses both regimes with the same number of training days as the
+    100 ms-only arm, so that less data is not mistaken for a regime effect.
 - An embargo between neighbouring splits, at least window + horizon + stride long, so that no sample
   sees into the next split.
 - train: fitting. val: early stopping, model selection, tuning of thresholds and cut-offs.
@@ -389,7 +409,7 @@ One change per step, so that every difference can be attributed:
 | E4 | selected | `log1p` | `mid_return` | E3 or the selected reference |
 | E5 | selected | `log1p` | + `obi_l1`, `obi_l10` | E4 |
 | E6 | selected | `log1p` | + `net_ofi` | E5 |
-| E7 | selected | `log1p` | + `abs_ofi` | E6 |
+| E7 | selected | `log1p` | + `absolute_ofi_sum` | E6 |
 | E8 | selected | `log1p` | + `update_count` | E7 |
 | E9 | selected | `log1p` | + `book_age_ms`, if section 3.5 justifies it | E8 |
 
@@ -466,7 +486,7 @@ Kept from the original: the two figure types (price with signals, rolling predic
 
 ## The result
 
-For one run: classification metrics for DeepLOB and the four baselines (per split, per day); the
+For one run: classification metrics for DeepLOB (per input configuration) and the four baselines (per split, per day); the
 backtest's net P&L next to buy-and-hold; an HTML report; and a run record from which all of it can be
-reproduced. The thesis answer is whether DeepLOB beats the baselines by more than the day-to-day
-spread, and whether that survives costs. A negative answer is a valid result.
+reproduced. The thesis answer is whether DeepLOB beats the baselines (paired per day, allowing for
+dependence between days), with which input representation, and whether that survives costs. A negative answer is a valid result.
