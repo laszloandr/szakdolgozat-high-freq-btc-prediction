@@ -123,6 +123,8 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 - `docs/project/evaluation-protocol.md`: splits, labels, metrics, baselines, backtest rules
 - `docs/project/file-map.md`: which original file becomes which module
 - `docs/project/modelling-logic.md`: the whole target flow from order book to result, step by step
+- `docs/project/feature-storage.md`: what is persisted (store, feature cache) and the verified
+  pipeline order
 
 ## Decisions that belong to the developer
 
