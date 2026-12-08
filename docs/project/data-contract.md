@@ -21,6 +21,9 @@ scratch/                                         ad-hoc output from notebooks; n
 - `<key>` is the runner's stage key (`src/hft/runner/cache.py`): a hash of the stage's config
   section, the upstream keys or input day identities, and the stage's source code. Changing any of
   them creates a new directory; nothing is overwritten.
+- A day's input identity is its raw sha256, Parquet size and converting run, all from the manifest.
+  It is part of the `features` key, and it is written to the run's `manifest.json` (`inputs`) and to
+  the output's `_stage.json`.
 - The feature cache holds the **representation-independent, un-normalised** grid (decision 23,
   2026-12-08; ADR 0002 A9). The price and volume representation, the derived auxiliary columns and
   the z-score are applied when samples are read. There is no normalised cache per experiment; one
@@ -154,7 +157,10 @@ Continuity information lives in three places:
 `hft.data.gaps` combines them per day into a **block id** for every row: a break comes before row
 `i+1` if the step to it exceeds the threshold, if `segment` changes, or if a row has `valid = false`;
 a block is a stretch with no break. On the grid, a point takes its as-of row's block, or −1 if it
-lies inside an over-threshold step or its as-of row is invalid. The ingest already counts gaps per
+lies inside an over-threshold step or its as-of row is invalid. Whether a point lies inside such a
+step depends on when the next row arrives, which is after the point. This affects only which points
+are usable, never a value. It is conservative: any label from such a point would cross the gap and
+be invalid anyway. The ingest already counts gaps per
 day with the same idea (`ingest.gap_max_s`, 2 s). Over the full period 218 steps exceed 2 s and
 41,269 exceed 1 s; the latter are quiet intervals with an unchanged book, not outages.
 

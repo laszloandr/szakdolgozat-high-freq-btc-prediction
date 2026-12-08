@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
+from book_factory import write_smoke_days
 from helpers import BAD
 
 from hft import pipeline
@@ -16,7 +17,9 @@ pytestmark = pytest.mark.usefixtures("clean_git")
 
 @pytest.fixture
 def in_tmp(tmp_path, monkeypatch):
+    """Working directory with the synthetic order book days the smoke config reads."""
     monkeypatch.chdir(tmp_path)
+    write_smoke_days(tmp_path / ".smoke")
     return tmp_path
 
 

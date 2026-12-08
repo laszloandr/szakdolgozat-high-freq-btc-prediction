@@ -98,9 +98,95 @@ class IngestConfig(Section):
         return self
 
 
+class FeaturesConfig(Section):
+    """The `features` stage: the 200 ms grid cache and per-day statistics (ADR 0002)."""
+
+    book: str  # store directory under <data_root>/lob/
+    start: date
+    end: date
+    grid_ms: int = Field(gt=0)
+    depth: int = Field(ge=1)
+    gap_max_s: float = Field(gt=0)
+    norm_days: int = Field(ge=1)
+    tick: float = Field(gt=0)
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Self:
+        if self.end < self.start:
+            raise ValueError(f"end {self.end} is before start {self.start}")
+        scale = round(1 / self.tick)
+        if scale < 1 or abs(1 / self.tick - scale) > 1e-9:
+            raise ValueError(f"tick {self.tick} must be 1 / integer")
+        if abs(self.gap_max_s * 1000 - round(self.gap_max_s * 1000)) > 1e-9:
+            raise ValueError(f"gap_max_s {self.gap_max_s} must be whole milliseconds")
+        return self
+
+    @property
+    def gap_max_ms(self) -> int:
+        return round(self.gap_max_s * 1000)
+
+
+class FeatureReportConfig(Section):
+    """The `feature_report` stage; a section of its own, so a change never rebuilds the cache."""
+
+    regime_switch: date  # first day of Bybit's 100 ms publication regime (ADR 0001)
+
+
+DateRange = tuple[date, date]
+
+
+class SplitsConfig(Section):
+    """Chronological date ranges (inclusive) and the embargo between them (ADR 0002 A12)."""
+
+    embargo_days: int = Field(ge=0)
+    warmup: DateRange
+    train: DateRange
+    val: DateRange
+    test: DateRange
+
+    @model_validator(mode="after")
+    def _chronological(self) -> Self:
+        ranges = [
+            ("warmup", self.warmup),
+            ("train", self.train),
+            ("val", self.val),
+            ("test", self.test),
+        ]
+        for name, (a, b) in ranges:
+            if b < a:
+                raise ValueError(f"{name}: end {b} is before start {a}")
+        if (self.train[0] - self.warmup[1]).days != 1:
+            raise ValueError("train must start the day after warm-up ends")
+        for (n1, r1), (n2, r2) in zip(ranges[1:], ranges[2:], strict=False):
+            gap = (r2[0] - r1[1]).days - 1
+            if gap < self.embargo_days:
+                raise ValueError(
+                    f"{n2} starts {gap} day(s) after {n1} ends; the embargo is "
+                    f"{self.embargo_days} day(s)"
+                )
+        return self
+
+
 class Config(Section):
     run: RunConfig
     ingest: IngestConfig | None = None
+    features: FeaturesConfig | None = None
+    splits: SplitsConfig | None = None
+    feature_report: FeatureReportConfig | None = None
+
+    @model_validator(mode="after")
+    def _cross_sections(self) -> Self:
+        f, s = self.features, self.splits
+        if f is not None and s is not None:
+            warmup_days = (s.warmup[1] - s.warmup[0]).days + 1
+            if warmup_days != f.norm_days:
+                raise ValueError(
+                    f"warm-up has {warmup_days} day(s); it must equal features.norm_days "
+                    f"({f.norm_days})"
+                )
+            if s.warmup[0] < f.start or s.test[1] > f.end:
+                raise ValueError("the splits must lie inside features.start … features.end")
+        return self
 
 
 _ENV_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")

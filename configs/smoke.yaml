@@ -5,3 +5,24 @@ run:
   data_root: .smoke   # relative to the working directory; ignored by git
   device: cpu
   provisional: true
+
+# Synthetic order book days written by scripts/smoke (tests/book_factory.py); short days.
+features:
+  book: bybit-spot-BTCUSDT
+  start: 2025-05-01
+  end: 2025-05-14
+  grid_ms: 200
+  depth: 10
+  gap_max_s: 2.0
+  norm_days: 5
+  tick: 0.1
+
+splits:
+  embargo_days: 1
+  warmup: [2025-05-01, 2025-05-05]
+  train: [2025-05-06, 2025-05-09]
+  val: [2025-05-11, 2025-05-11]
+  test: [2025-05-13, 2025-05-14]
+
+feature_report:
+  regime_switch: 2025-05-08

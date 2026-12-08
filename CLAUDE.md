@@ -27,8 +27,8 @@ This project follows the lightweight data science framework in `.claude/` (see `
 | Stage | Status | Notes |
 |---|---|---|
 | Ingestion | built (phase 2) | `hft ingest`: Bybit archive, per day download → convert → verify → cleanup; full period ingested 2026-12-06 (583 days, ADR 0001) |
-| Quality validation | built in ingest (phase 2); gap mask planned | per-day integrity checks (warn/fail) and sequence validity; `hft.data.gaps` still to come |
-| Transformation | planned (phases 3–4) | 200 ms as-of grid; per-message OFI and interval aggregates; price/volume representations; causal per-day normalisation; labels from raw mid (ADR 0002) |
+| Quality validation | built (phases 2–3) | per-day integrity checks (warn/fail) and sequence validity in the ingest; block ids from gaps, `segment` and `valid` (`hft.data.gaps`) |
+| Transformation | features built (phase 3), labels planned (phase 4) | `features` stage: 200 ms as-of grid cache, per-message OFI and interval aggregates, per-day statistics for every representation; `feature_report` stage: regime and σ evidence from train days; representations and the z-score are applied when samples are read (phase 5); labels from raw mid (ADR 0002) |
 | Algorithm execution | planned (phases 6–7) | `Forecaster` interface, baselines, DeepLOB |
 | Evaluation | planned (phases 7–8) | metrics per day; cost-aware backtest |
 | Analysis and visualisation | planned (phase 9) | reports built from run artifacts |
@@ -53,7 +53,7 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 
 ## Commands
 
-The `hft run` pipeline has no real stages yet; they are added from phase 3 onward.
+`hft run` runs `features → feature_report`; later phases append their stages (`src/hft/pipeline.py`).
 
 | Task | Command |
 |---|---|
@@ -61,6 +61,7 @@ The `hft run` pipeline has no real stages yet; they are added from phase 3 onwar
 | Fast check (lint + fast tests) | `./scripts/check` |
 | All tests | `uv run pytest` |
 | Run the whole pipeline | `uv run hft run --config configs/<name>.yaml` |
+| Smoke run (synthetic days, seconds) | `./scripts/smoke` |
 | Run one step / a section | `uv run hft run --config … --from <stage> --to <stage>` |
 | List, show, compare runs | `uv run hft runs list`, `… runs show <id>`, `… runs diff <a> <b>` |
 | Ingest the order book (hours; the user runs it) | `uv run hft ingest run --config configs/bybit-spot-btcusdt.yaml` |
@@ -72,11 +73,11 @@ The `hft run` pipeline has no real stages yet; they are added from phase 3 onwar
 | What | Where |
 |---|---|
 | Code | `src/hft/` (runner in `src/hft/runner/`, stage list in `src/hft/pipeline.py`) |
-| Tests | `tests/` (shared helpers in `tests/helpers.py`) |
-| Configuration | `configs/` (`smoke.yaml`: no real data, `data_root: .smoke`) |
+| Tests | `tests/` (shared helpers in `tests/helpers.py`; synthetic book days in `tests/book_factory.py`) |
+| Configuration | `configs/` (`smoke.yaml`: synthetic days written by `scripts/smoke`, `data_root: .smoke`) |
 | Input data (immutable) | `<data_root>/lob/bybit-spot-BTCUSDT/` (`~/hft-data`), outside the repo and outside cloud-synced folders |
 | Raw archive files (transient) | `ingest.raw_dir` (`~/data/lob-raw`); deleted once their day is verified |
-| Stored intermediate results | `<data_root>/features/`, `<data_root>/labels/` |
+| Stored intermediate results | `<data_root>/cache/<stage>/<key>/` (for example the feature cache, about 47 GB for the full period) |
 | Runs | `<data_root>/runs/<run_id>/` |
 | Notebooks | viewers over finished runs only, committed without outputs |
 | Old reference code and artifacts | `legacy/` (artifacts there are local only and ignored by git) |
@@ -89,9 +90,11 @@ The `hft run` pipeline has no real stages yet; they are added from phase 3 onwar
 - Normalisation statistics for day D come only from days before D (D1).
 - Labels come from raw Float64 mid over a time horizon. They never come from features (D2, D15).
 - Windows and horizons never span a gap (D3).
-- Splits are by date with an embargo. Only `hft eval --final` may read the test split (D4). Train
-  (to 2026-07-31) contains both Bybit publication regimes; val (2026-08-02 – 09-30) and test
-  (2026-10-02 – 12-04) lie in the 100 ms regime (ADR 0002 A12).
+- Splits are by date with an embargo. Only `hft eval --final` may evaluate on the test split (D4);
+  the causal feature cache and descriptive diagnostics cover every day, and no modelling choice uses
+  them (`.claude/rules/data-separation.md`). Train (to 2026-07-31) contains both Bybit publication
+  regimes; val (2026-08-02 – 09-30) and test (2026-10-02 – 12-04) lie in the 100 ms regime
+  (ADR 0002 A12).
 - Full-period diagnostics only describe the data. Every data-derived modelling choice comes from train
   and is judged on val (`.claude/rules/data-separation.md`).
 - Predictions carry their own timestamps; nothing is aligned by position (D14).

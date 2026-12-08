@@ -8,7 +8,10 @@ Status:
 - Phase 2 done (PR #3): the source changed from lakeapi (Binance) to Bybit's archive; ingest built
   and tested; full period ingested on 2026-12-06 (`adr/0001-bybit-order-book-store.md`).
   `hft.data.gaps` moves to phase 3.
-- Phase 3 being planned on branch `refactor/phase-3-features`.
+- Phase 3 built on branch `refactor/phase-3-features` (2026-12-08): `hft.data.gaps`, the
+  `features` stage (grid cache, per-message OFI, per-day statistics) and the `feature_report` stage.
+  It is tested on synthetic days and on real days (a `slow` test, and a 14-day run). The full
+  period and the validity review are still to come. Earlier steps:
   - Decisions 7 (phase-3 values), 8 and 13 were taken on 2026-12-06.
   - Proposals 14–20 were recorded on 2026-12-07 (§6).
   - On 2026-12-07 the developer replaced proposals 16 and 17 with requirements: three price
@@ -452,7 +455,9 @@ Builds `hft/data/gaps.py` (gap, `segment` and `valid` mask) as its first item.
 
 **Acceptance.** These are the acceptance tests for D1, plus the grid and feature-set tests:
 - Multiplying the prices of day 6 onward by 10 leaves the features of days ≤ 5 bit-identical.
-- Changing any row after grid point `g` leaves the features at `g` unchanged (every configuration).
+- Changing any row after grid point `g` leaves every value at `g` unchanged. A later arrival of the
+  next row can only turn `g` unusable (the gap rule looks at that arrival), never change a value of
+  a usable point.
 - The statistics equal a direct computation over D−k…D−1.
 - A warm-up day yields nothing or raises.
 - The mid computed from the cached level-0 ticks is float64 and equals the raw `(bid_0 + ask_0)/2`

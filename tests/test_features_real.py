@@ -1,0 +1,58 @@
+"""Real stored days through the grid (slow; skipped when the store is absent)."""
+
+import json
+from datetime import date
+from pathlib import Path
+
+import numpy as np
+import polars as pl
+import pytest
+
+from hft.config import load_config
+from hft.features.grid import build_day
+from hft.features.normalize import day_stats
+from hft.features.stage import _arrays, _read_day, store_dir
+
+REPO = Path(__file__).resolve().parents[1]
+pytestmark = pytest.mark.slow
+
+# An ordinary 100 ms day, and the day with the longest gap (142.8 s) and 4 segments.
+DAYS = [date(2026, 7, 31), date(2025, 6, 17)]
+
+
+@pytest.fixture(scope="module")
+def features():
+    cfg = load_config(REPO / "configs" / "bybit-spot-btcusdt.yaml")
+    root = store_dir(cfg.run.data_root, cfg.features)
+    if not root.is_dir():
+        pytest.skip(f"no order book store at {root}")
+    return cfg.features, root
+
+
+@pytest.mark.parametrize("day", DAYS, ids=str)
+def test_real_day(features, day):
+    f, root = features
+    path = root / f"{day:%Y-%m-%d}.parquet"
+    if not path.is_file():
+        pytest.skip(f"{path} absent")
+    manifest = json.loads((root / "_manifest" / f"{day:%Y-%m-%d}.json").read_text())
+    df = _read_day(path, f.depth)
+
+    ts = df["ts"].cast(pl.Int64).to_numpy()
+    assert (np.diff(ts) >= 0).all()
+    seg = df["segment"].to_numpy()
+    assert seg[0] == 0 and (np.diff(seg) >= 0).all()
+    assert seg.max() + 1 == manifest["conversion"]["segments"]
+
+    g = build_day(df, day, grid_ms=f.grid_ms, gap_max_ms=f.gap_max_ms, tick=f.tick, depth=f.depth)
+    assert g.gaps == manifest["conversion"]["checks"]["gap"]["count"]
+    assert g.rows == manifest["conversion"]["rows"]
+    usable = g.block >= 0
+    assert usable.mean() > 0.95
+    assert (np.diff(g.ts_ns) == f.grid_ms * 1_000_000).all()
+    assert (g.update_count[usable] >= 0).all() and np.isfinite(g.net_ofi[usable]).all()
+    raw = df.select(((pl.col("bid_0_price") + pl.col("ask_0_price")) / 2).alias("m"))["m"]
+    as_of = np.searchsorted(ts, g.ts_ns // 1_000_000, side="right") - 1
+    assert np.array_equal(g.mid(), raw.to_numpy()[as_of])  # the raw mid of the as-of row, exactly
+    stats = day_stats(_arrays(g), g.scale)
+    assert all(np.isfinite(m.std) and m.std > 0 for m in stats.values())

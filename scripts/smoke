@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Smoke run: synthetic order book days into .smoke, then the whole pipeline (configs/smoke.yaml).
+# Seconds on a laptop; never a result (the run is provisional).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+uv run --quiet python tests/book_factory.py .smoke
+uv run --quiet hft run --config configs/smoke.yaml "$@"

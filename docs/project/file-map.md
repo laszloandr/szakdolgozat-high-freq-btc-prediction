@@ -24,6 +24,10 @@ Already handled in phase 0:
 
 Handled in phase 1: `requirements.txt` deleted, replaced by `pyproject.toml` + `uv.lock`.
 
+Handled in phase 3: `II_preprocessing_normalize_data.py` moved to `hft/features/normalize.py` and
+rewritten (per-day moments of every representation, causal merge of D−k…D−1, z-score with the
+decision-15 rules). Nothing of the old per-file logic was kept.
+
 Handled in phase 2: `I_lakeapi.ipynb` (lakeapi download) and `data_quality_check.ipynb` (cuDF checks
 of the Binance data) deleted when the source changed to Bybit's archive. `hft ingest` replaces both;
 nothing of them carried over (`git show 490027e:I_lakeapi.ipynb`).
