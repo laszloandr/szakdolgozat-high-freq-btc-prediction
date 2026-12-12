@@ -154,7 +154,9 @@ Decided so far:
   summed; 26, ADR 0002 A19);
 - on 2026-12-12: the σ floor of `net_ofi_deep`, 0.179 BTC (A18 rule); its ablation experiment E8
   and the feature-report evidence (ADR 0002 C2, C3); the label stages, storage and candidate
-  thresholds (ADR 0003 C1–C7).
+  thresholds (ADR 0003 C1–C7); the trading fee: Bybit spot taker, 0.1 % per side, 20 bps a round
+  trip (11, ADR 0003 A5); a 5-minute window as the candidate, set from the phase-6 timing (20,
+  ADR 0002 A20).
 
 Still open:
 - horizon and threshold, from the `label_report` evidence at the phase-4 gate (ADR 0003 D);
@@ -163,7 +165,7 @@ Still open:
 - margin, confidence level and block length of the ablation's retention rule (24): deferred; the
   plan for E0 must ask for them before any ablation run;
 - LSTM dropout, batch size;
-- fee, latency and sizing;
+- latency and sizing (the fee is decided);
 - MLflow;
 - a trades source for traded volume.
 

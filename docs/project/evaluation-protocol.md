@@ -172,6 +172,8 @@ Does the older 200 ms-regime data help or hurt?
 
 - Fees per side, latency and position sizing are config values. Config validation rejects zero fees
   and zero latency unless a field explicitly marks the run as a frictionless diagnostic.
+- Fee: Bybit spot taker, 0.1 % per side (20 bps a round trip), decided 2026-12-12 (ADR 0003 A5).
+  The spread is not added separately: fills at the ask and the bid pay it.
 - Buys fill at the ask, sells at the bid. Never at mid.
 - A signal produced at tick `j` can only trade at a later tick.
 - The market is 24/7: no sessions, no end-of-day close, annualisation on calendar days.

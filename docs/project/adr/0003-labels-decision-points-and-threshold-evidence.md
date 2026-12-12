@@ -1,7 +1,7 @@
 # ADR 0003: Labels, decision points and the threshold evidence
 
 - **Status:** accepted except the open values in section D; 2026-12-08, section C on 2026-12-12.
-  - Section A: decided by the developer on 2026-12-08.
+  - Section A: decided by the developer on 2026-12-08; item 5 on 2026-12-12.
   - Section B: rules fixed earlier elsewhere, restated here because phase 4 implements them.
   - Section C: proposals, approved by the developer on 2026-12-12 (C1–C7, the recommended options).
   - Section D: open values, set at the phase-4 gate or later.
@@ -102,8 +102,8 @@ phase-4 evidence and sets no value.
      backtest takes its costs from its own config in phase 8.
    - Why these levels: they range from discounted or maker-fee tiers up to two fees of the assumed
      order of 10 bps per side (one taker round trip). Extra levels cost nothing to show.
-   - The figure of about 10 bps per side is the project documents' assumption and has not been
-     re-checked against Bybit's current fee schedule. The spread adds only about 0.01 bps.
+   - The figure of about 10 bps per side was the project documents' assumption; the developer
+     confirmed it for Bybit spot on 2026-12-12 (A5). The spread adds only about 0.01 bps.
    - Rejected: only 10 and 20 bps (too coarse below the fee level); 1–40 bps (no level below 2 bps
      or above 20 bps changes the reading).
 
@@ -139,6 +139,21 @@ phase-4 evidence and sets no value.
      complex form is needed before any code is written for it (KISS).
    - Rejected for now: building fixed and volatility-scaled evidence at once (more code and a second
      candidate set before it is known to be needed).
+
+5. **Trading fee (decision 11, partly; 2026-12-12): Bybit spot, 0.1 % per side, 20 bps a round
+   trip.**
+   - The developer checked Bybit's fees and keeps the spot market, the market of the data.
+   - The backtest buys at the ask and sells at the bid (D6), which is taker execution on both sides,
+     so the fee is the taker fee on both legs. Maker execution cannot be simulated credibly without
+     traded volume (which this archive lacks), so it is not modelled.
+   - The spread is not added on top: filling at the ask and the bid of the stored book already pays
+     it (about 0.01 bps median).
+   - So, of the evidence's cost levels, **20 bps** is the round-trip cost; the other levels stay as
+     reference lines.
+   - Rejected: the derivatives (perpetual) fees of 2 bps maker and 5.5 bps taker per side (4–11 bps
+     a round trip), which the developer first looked at: another market, with a basis to the spot
+     price and funding payments.
+   - Still open in decision 11: latency, position sizing and streak length.
 
 ## B. Rules fixed earlier, implemented in phase 4
 
@@ -222,7 +237,7 @@ phase-4 evidence and sets no value.
 | — | `labels.horizon_s` (one primary horizon) | phase-4 gate, from the `label_report` evidence |
 | — | `labels.threshold_bps` | phase-4 gate, from the same evidence |
 | — | volatility-scaled threshold | only if the per-day spread of the class balance calls for it (A4) |
-| 11 | fee per side, latency, sizing, streak length | phase 8 |
+| 11 | latency, sizing, streak length (fee decided, A5) | phase 8 |
 | 24 | margin, confidence level and block length of the retention rule | asked in the E0 plan (phase 7) |
 
 ## Consequences
