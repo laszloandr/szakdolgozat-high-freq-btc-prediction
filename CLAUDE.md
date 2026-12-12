@@ -28,7 +28,7 @@ This project follows the lightweight data science framework in `.claude/` (see `
 |---|---|---|
 | Ingestion | built (phase 2) | `hft ingest`: Bybit archive, per day download → convert → verify → cleanup; full period ingested 2026-12-06 (583 days, ADR 0001) |
 | Quality validation | built (phases 2–3) | per-day integrity checks (warn/fail) and sequence validity in the ingest; block ids from gaps, `segment` and `valid` (`hft.data.gaps`) |
-| Transformation | features built (phase 3), labels planned (phase 4) | `features` stage: 200 ms as-of grid cache, per-message OFI and interval aggregates, per-day statistics for every representation; `feature_report` stage: regime and σ evidence from train days; representations and the z-score are applied when samples are read (phase 5); labels from raw mid (ADR 0002) |
+| Transformation | features built (phase 3), labels built (phase 4) | `features` stage: 200 ms as-of grid cache, per-message OFI and interval aggregates, per-day statistics for every representation; `feature_report` stage: regime and σ evidence from train days; representations and the z-score are applied when samples are read (phase 5); `label_report` stage: horizon and threshold evidence from train days; `labels` stage: labels from raw mid in integer half-ticks, joins the pipeline at the phase-4 gate (ADR 0003) |
 | Algorithm execution | planned (phases 6–7) | `Forecaster` interface, baselines, DeepLOB |
 | Evaluation | planned (phases 7–8) | metrics per day; cost-aware backtest |
 | Analysis and visualisation | planned (phase 9) | reports built from run artifacts |
@@ -53,7 +53,8 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 
 ## Commands
 
-`hft run` runs `features → feature_report`; later phases append their stages (`src/hft/pipeline.py`).
+`hft run` runs `features → feature_report → label_report`; later phases append their stages
+(`src/hft/pipeline.py`).
 
 | Task | Command |
 |---|---|
@@ -150,11 +151,13 @@ Decided so far:
     bps, and decision-point sampling with a per-epoch offset in training and every point in
     evaluation (19) (ADR 0003 A1–A4);
 - on 2026-12-11: one scalar deep OFI auxiliary column, `net_ofi_deep` (CKS OFI over levels 1–9,
-  summed; 26, ADR 0002 A19); on 2026-12-12 its σ floor, 0.179 BTC (A18 rule). Its ablation
-  experiment E8 (ADR 0002 C2) awaits approval.
+  summed; 26, ADR 0002 A19);
+- on 2026-12-12: the σ floor of `net_ofi_deep`, 0.179 BTC (A18 rule); its ablation experiment E8
+  and the feature-report evidence (ADR 0002 C2, C3); the label stages, storage and candidate
+  thresholds (ADR 0003 C1–C7).
 
 Still open:
-- horizon and threshold, from the phase-4 evidence (ADR 0003 D); ADR 0003 section C awaits approval;
+- horizon and threshold, from the `label_report` evidence at the phase-4 gate (ADR 0003 D);
 - window length and multi-scale input (20);
 - margin, confidence level and block length of the ablation's retention rule (24): deferred; the
   plan for E0 must ask for them before any ablation run;

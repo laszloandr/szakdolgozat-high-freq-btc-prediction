@@ -4,7 +4,8 @@
   - Section A: decided by the developer: items 1–5 on 2026-12-06, item 6 on 2026-12-07, items 7–18
     on 2026-12-08, item 19 on 2026-12-11 (its σ floor on 2026-12-12).
   - Section B: the developer's requirements of 2026-12-07.
-  - Section C: proposals and experiments that still need the developer's approval.
+  - Section C: proposals and experiments; C2 and C3 approved by the developer on 2026-12-12, C1
+    still needs approval.
   - Section D: open values.
 - **Deciders:** the developer (decisions, values and requirements), Claude (evidence, wording and
   proposals).
@@ -266,7 +267,7 @@ so.
       **Decided 2026-12-12: 0.179 BTC.** From run `20261212T112445Z-dbe5fb` (train days only,
       452 days): the smallest 5-day rolling σ is 0.357 BTC (2026-01-20); median 0.645, q05 0.481.
     - **Model inputs.** `MODEL_AUX` gains `net_ofi_deep`: K ≤ 6. It enters the ablation as one
-      experiment (proposal C2).
+      experiment (C2, approved 2026-12-12).
     - **Known properties of the rank-based definition** (as in Xu, Gould and Howison, 2019):
       - **Re-indexing.** When a best price moves, every deeper rank shifts. Level `k` then compares
         two different price levels, and the CKS price-move branches count the whole rank's size. For
@@ -278,7 +279,7 @@ so.
         rank-9 comparison counts that as a removal of its size.
 
       Both are part of the definition the developer chose. The feature report shows how much they
-      weigh (proposal C3).
+      weigh (C3, approved 2026-12-12).
     - **Rejected by the developer:** further OBI variants (deep-only OBI, distance-weighted OBI,
       depth-weighted microprice) and the vector-valued multi-level OFI (one column per level). A
       vector costs about 1 GB per level and one experiment per column choice; the larger LSTM input
@@ -383,7 +384,7 @@ features end up in the final model is decided by the experiments in B8.
    - Caveat: the 100 ms-only arm also has fewer training days, so the regime effect and the data-size
      effect are confounded. An optional third arm separates them: both regimes, subsampled to the same
      number of training days.
-2. **Deep OFI in the ablation (A19, proposed 2026-12-11).**
+2. **Deep OFI in the ablation (A19, proposed 2026-12-11, approved 2026-12-12).**
    - One new experiment, **E8**: selected price, `log1p`, E7's auxiliary columns `+ net_ofi_deep`;
      reference E7. E0–E7 stay as they are.
    - The number E8 is reused. The former E8 (`update_count`) and E9 (`book_age_ms`) stay dropped
@@ -391,7 +392,7 @@ features end up in the final model is decided by the experiments in B8.
    - Cost: 5 more training runs, about 65 in all.
    - Alternative: place it right after E6 (`net_ofi`), its closest relative. That changes the
      references of E7 and is not recommended.
-3. **Feature-report evidence for `net_ofi_deep` (A19, proposed 2026-12-11).** From train days only,
+3. **Feature-report evidence for `net_ofi_deep` (A19, proposed 2026-12-11, approved 2026-12-12).** From train days only,
    next to the existing per-column rolling σ:
    - its correlation with `net_ofi`;
    - the share of its absolute sum that falls in grid intervals with a best-price move, which
@@ -399,6 +400,10 @@ features end up in the final model is decided by the experiments in B8.
 
    Descriptive only; it changes nothing by itself. If re-indexing dominates, a price-anchored
    variant would be a new decision for the developer.
+   - **Result (run `20261212T115710Z-52db4a`, 452 train days):** correlation with `net_ofi` 0.43
+     (0.42 in the 200 ms regime, 0.46 in the 100 ms regime); intervals with a best-price move are
+     8.1 % of usable intervals and hold 38 % of the absolute `net_ofi_deep` (36 % and 44 % by
+     regime). Re-indexing is a large part of the column but does not dominate it.
 
 ## D. Open values (developer)
 

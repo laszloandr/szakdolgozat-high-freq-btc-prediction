@@ -1,9 +1,9 @@
 # ADR 0003: Labels, decision points and the threshold evidence
 
-- **Status:** partly accepted, 2026-12-08.
+- **Status:** accepted except the open values in section D; 2026-12-08, section C on 2026-12-12.
   - Section A: decided by the developer on 2026-12-08.
   - Section B: rules fixed earlier elsewhere, restated here because phase 4 implements them.
-  - Section C: proposals that still need the developer's approval.
+  - Section C: proposals, approved by the developer on 2026-12-12 (C1–C7, the recommended options).
   - Section D: open values, set at the phase-4 gate or later.
 - **Deciders:** the developer (decisions and values), Claude (evidence, wording and proposals).
 - **Related:**
@@ -169,7 +169,7 @@ phase-4 evidence and sets no value.
    that it was only ever applied to z-scores. As a raw return it is 20 bps; it is one of the
    candidate thresholds (C3), not a default.
 
-## C. Proposed: needs the developer's approval
+## C. Proposed on 2026-12-08, approved by the developer on 2026-12-12
 
 1. **When the `labels` stage joins the pipeline: at the gate (recommended).**
    - Phase 4 builds and tests the `labels` stage, but `src/hft/pipeline.py` lists only
@@ -229,6 +229,8 @@ phase-4 evidence and sets no value.
 
 - Phase 4 builds `hft.labels` (label function, evidence, stages), the `label_evidence` and `labels`
   config sections, and the tests of D2 and D5. The validity-reviewer reviews it before the gate.
+  **Built 2026-12-12**; the evidence is the `label_report` of run `20261212T115710Z-52db4a`
+  (452 train days, `report.md` and `report.json` under `cache/label_report/66bd3f3a…`).
 - No result-producing training starts before the gate sets the horizon and the threshold.
 - Phase 5 implements decision 19 in `WindowDataset` and reads the label cache; a valid sample needs
   `y[j] ≠ −1`, which already implies that the horizon stays in the window's block.

@@ -46,6 +46,10 @@ y    = UP if r > +threshold, DOWN if r < -threshold, else FLAT
   or volatility). Which, and its value, is config.
 - Anything that helps choose the threshold is computed on the **train split only**. The same holds
   for the σ floors of the normalisation (decision 15).
+- The threshold is a fixed number in bps (ADR 0003 A4); the evidence is the `label_report` stage:
+  per candidate horizon, the |r| distribution, exact zeros, the class balance per candidate threshold
+  pooled and per day, the shares above the cost levels and the median spread, in total and per
+  publication regime (ADR 0003 C3–C6).
 - When asked to propose label values, deliver evidence (distribution of `|r|` at the horizon, share
   of exact zeros, class balance per candidate, spread in the same units) and let the user set the
   config.
@@ -120,9 +124,11 @@ changes one setting against its reference:
 | E5 | selected | `log1p` | + `obi_l1`, `obi_l10` | E4 |
 | E6 | selected | `log1p` | + `net_ofi` | E5 |
 | E7 | selected | `log1p` | + `absolute_ofi_sum` | E6 |
+| E8 | selected | `log1p` | + `net_ofi_deep` | E7 |
 
 `update_count` and `book_age_ms` are diagnostics only and never model inputs (ADR 0002 A16), so
-the former E8 and E9 are dropped.
+the former E8 and E9 are dropped. The number E8 is reused for the deep order flow column
+`net_ofi_deep` (decision 26, ADR 0002 A19 and C2, approved 2026-12-12).
 
 Rules:
 - "raw" is before the causal z-score; every variant gets the same normalisation.

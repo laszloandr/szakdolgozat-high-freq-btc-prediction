@@ -16,15 +16,19 @@ Status:
   - the validity review found no look-ahead, and its findings are fixed;
   - every phase-3 decision is taken (ADR 0002 A1–A18).
 
-  Note: the cache key changed with the last code change to `features.represent`, so the next run
-  rebuilds the cache (about 2 minutes), and the old cache directory can then be deleted.
-- Phase 4 (labels and threshold evidence) in planning on branch `refactor/phase-4-labels`:
-  decisions 18 and 19, the evidence cost levels and the threshold form were taken on 2026-12-08
-  (`adr/0003-labels-decision-points-and-threshold-evidence.md`); its section C awaits approval.
+- Phase 4 (labels and threshold evidence) built on branch `refactor/phase-4-labels` (2026-12-12):
+  - decisions 18 and 19, the evidence cost levels and the threshold form taken on 2026-12-08; ADR 0003
+    section C approved on 2026-12-12 (`adr/0003-labels-decision-points-and-threshold-evidence.md`);
+  - built: `hft.labels` (label function, `label_report` and `labels` stages), the `label_evidence`
+    and `labels` config sections; `hft run` runs `features → feature_report → label_report`; the
+    `labels` stage joins at the gate (C1);
+  - full-period run `20261212T115710Z-52db4a` (256 s): feature cache, feature report and the
+    label evidence from 452 train days;
+  - open: the validity-reviewer pass, then the gate (the developer sets `labels.horizon_s` and
+    `labels.threshold_bps`).
 - Decision 26 (2026-12-11): a scalar deep OFI column, `net_ofi_deep` (ADR 0002 A19). It amends the
-  phase-3 `features` stage on the phase-4 branch, before the phase-4 runs, so the cache is rebuilt
-  once (Phase 3, "Amendment"). Built and run on 2026-12-12; σ floor 0.179 BTC. Its place in the ablation (ADR 0002 C2) and the
-  report evidence (C3) await approval.
+  phase-3 `features` stage on the phase-4 branch (Phase 3, "Amendment"). Built 2026-12-12; σ floor
+  0.179 BTC; ablation experiment E8 (C2) and the feature-report evidence (C3) approved 2026-12-12.
 - Earlier steps:
   - Decisions 7 (phase-3 values), 8 and 13 were taken on 2026-12-06.
   - Proposals 14–20 were recorded on 2026-12-07 (§6).
@@ -540,7 +544,7 @@ this phase reuses it.
 
 | Item | Action |
 |---|---|
-| `hft/labels/forward.py` | On the grid: the future mid is the raw mid at grid point `t + horizon`. Invalid (−1) if that point is past the end of the day or not in `t`'s block (gap, `segment` boundary, `valid = false`). Classes by threshold. |
+| `hft/labels/forward.py` | **Built 2026-12-12.** On the grid: the future mid is the raw mid at grid point `t + horizon`. Invalid (−1) if that point is past the end of the day or not in `t`'s block (gap, `segment` boundary, `valid = false`). Classes by threshold. |
 | `hft/labels/evidence.py` | On train days, for every candidate horizon (decision 18): distribution of \|r\|, share of exact zeros, class balance for candidate thresholds, median spread in return units, and the share of \|r\| above each configured cost level (for example one and two fees per side, decision 11). Shown in total and per publication regime (before / after 2026-03-19). Written as JSON plus a small table in the stage's artifacts. |
 | Stage | `labels`, with a cache separate from features |
 | `datasets/splits.py` (minimal) | Built in phase 3; reused here for the train-only evidence |

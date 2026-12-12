@@ -11,7 +11,12 @@ Two parts, kept apart (.claude/rules/data-separation.md):
     own causal z-score;
   - in total and per regime; the switch day itself mixes both regimes and is in the total only;
   - the mean `update_count` and `top10_changes`;
-  - each train day's median `book_age_ms`, which shows Bybit's push phase.
+  - each train day's median `book_age_ms`, which shows Bybit's push phase;
+  - for `net_ofi_deep` (ADR 0002 C3): its correlation with `net_ofi`; the share of its absolute
+    sum that falls in grid intervals with a best-price move, an upper bound on the re-indexing
+    effect of A19, since such moves coincide with heavy deep flow and an interval sum can cancel;
+    and, per message, the share of `|OFI_deep|` carried by messages that moved a best price, the
+    only messages on which re-indexing can occur.
 
   The stage fails if this part reads a day after the end of train.
 
@@ -64,6 +69,36 @@ def summary(values: list[float], days_: list[date]) -> dict[str, Any] | None:
 
 def _median_of(diag: dict[str, Any], name: str) -> float | None:
     return diag[name]["median"] if diag.get(name) else None
+
+
+def _deep_ofi(parts: list[dict[str, float] | None]) -> dict[str, float | None]:
+    """Pooled ADR 0002 C3 evidence from the per-day sums of `deep_ofi_sums`."""
+    keys = (
+        "n",
+        "sx",
+        "sy",
+        "sxx",
+        "syy",
+        "sxy",
+        "abs_y",
+        "abs_y_moved",
+        "moved",
+        "abs_msg",
+        "abs_msg_moved",
+    )
+    t = {k: sum(p[k] for p in parts if p) for k in keys}
+    n = t["n"]
+    var_x = n * t["sxx"] - t["sx"] ** 2
+    var_y = n * t["syy"] - t["sy"] ** 2
+    corr = (
+        (n * t["sxy"] - t["sx"] * t["sy"]) / np.sqrt(var_x * var_y) if var_x * var_y > 0 else None
+    )
+    return {
+        "corr_with_net_ofi": None if corr is None else float(corr),
+        "abs_share_in_top_move_intervals": t["abs_y_moved"] / t["abs_y"] if t["abs_y"] else None,
+        "top_move_interval_share": t["moved"] / n if n else None,
+        "msg_abs_share_on_top_moves": t["abs_msg_moved"] / t["abs_msg"] if t["abs_msg"] else None,
+    }
 
 
 def descriptive(
@@ -136,6 +171,7 @@ def modelling(
             "days": len(sel),
             "statistics": stats,
             **{f"{name}_mean": float(np.mean(v)) if v else None for name, v in means.items()},
+            "net_ofi_deep": _deep_ofi([diags[d].get("deep_ofi_sums") for d in sel]),
         }
     out["book_age_ms_median_by_day"] = {
         f"{d:%Y-%m-%d}": _median_of(diags[d], "book_age_ms") for d in train_days
@@ -181,6 +217,24 @@ def markdown(rep: dict[str, Any]) -> str:
         lines.append(
             f"| {group} | {g['days']} | {_fmt(g['update_count_mean'])} "
             f"| {_fmt(g['top10_changes_mean'])} |"
+        )
+    lines += [
+        "",
+        "`net_ofi_deep` (ADR 0002 C3): correlation with `net_ofi`; share of its absolute sum in "
+        "intervals with a best-price move (an upper bound on re-indexing); share of such "
+        "intervals; per message, share of |OFI_deep| on messages that moved a best price.",
+        "",
+        "| group | corr with net_ofi | \\|deep\\| share in move intervals | move interval share "
+        "| per-message share on moves |",
+        "|---|---|---|---|---|",
+    ]
+    for group in ("all", "200ms", "100ms"):
+        d = m[group]["net_ofi_deep"]
+        lines.append(
+            f"| {group} | {_fmt(d['corr_with_net_ofi'])} "
+            f"| {_fmt(d['abs_share_in_top_move_intervals'])} "
+            f"| {_fmt(d['top_move_interval_share'])} "
+            f"| {_fmt(d['msg_abs_share_on_top_moves'])} |"
         )
     ages = [a for a in m["book_age_ms_median_by_day"].values() if a is not None]
     if ages:

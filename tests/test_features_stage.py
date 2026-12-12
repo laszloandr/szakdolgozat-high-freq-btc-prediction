@@ -59,6 +59,12 @@ def test_pipeline_writes_cache_stats_and_report(cfg):
     assert parts[("train", "200ms")] == 2 and parts[("train", "switch")] == 1
     assert parts[("test", "100ms")] == 2 and parts[("embargo", "100ms")] == 2
     assert rep["modelling"]["200ms"]["days"] == 2 and rep["modelling"]["all"]["days"] == 4
+    deep = rep["modelling"]["all"]["net_ofi_deep"]  # ADR 0002 C3
+    assert -1.0 <= deep["corr_with_net_ofi"] <= 1.0
+    assert 0.0 <= deep["abs_share_in_top_move_intervals"] <= 1.0
+    assert 0.0 < deep["top_move_interval_share"] < 1.0
+    assert 0.0 <= deep["msg_abs_share_on_top_moves"] <= 1.0
+    assert "net_ofi_deep" in (output(res, "feature_report") / "report.md").read_text()
     assert set(rep["modelling"]["book_age_ms_median_by_day"]) == {
         f"2025-05-0{d}" for d in (6, 7, 8, 9)
     }

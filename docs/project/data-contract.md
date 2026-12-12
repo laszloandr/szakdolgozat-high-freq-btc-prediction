@@ -9,7 +9,7 @@ lob/bybit-spot-BTCUSDT/YYYY-MM-DD.parquet       one file per UTC day; the immuta
 lob/bybit-spot-BTCUSDT/_manifest/YYYY-MM-DD.json per-day record: source, raw sha256, checks, status
 cache/features/<key>/date=YYYY-MM-DD/{ts,block,price,size,net_ofi,absolute_ofi_sum,net_ofi_deep,update_count,book_age_ms}.npy, meta.json
 cache/features/<key>/stats/YYYY-MM-DD.json       per-day sufficient statistics, every representation
-cache/labels/<key>/date=YYYY-MM-DD/{y.npy,meta.json}   separate cache: a label change does not rebuild features
+cache/labels/<key>/date=YYYY-MM-DD/y.npy, meta.json   separate cache: a label change does not rebuild features
 runs/<run_id>/                                   one directory per run (pipeline or ingest)
 scratch/                                         ad-hoc output from notebooks; never read by the pipeline
 ```
@@ -350,6 +350,15 @@ statistics for the feature report, but are never model inputs (ADR 0002 A16).
 - Decision time is the grid point `t`. The future price is the mid at grid point `t + horizon`, which
   must be in the same block as `t`; otherwise the label is `-1`.
 - Label rules are in `evaluation-protocol.md`; label values are config.
+- Computed exactly in integers: `mid2 = ask_0 + bid_0` in ticks (twice the mid), `d = mid2[t+h] −
+  mid2[t]`; `r > θ` is `d · 10⁴ > θ_bps · mid2[t]`. The label function refuses float input (ADR 0003
+  C7).
+- `t + h` must lie in the same continuous run of one block id as `t`, inside the day; otherwise −1.
+- Stored by the `labels` stage (ADR 0003 C4): `cache/labels/<key>/date=D/y.npy`, int8 per grid
+  point, DOWN 0, FLAT 1, UP 2, no label −1; one `meta.json` holds the horizon (seconds and steps),
+  the threshold, the encoding and per day the number of points and the first `ts` (phase 5 checks
+  both against the feature cache, D14), plus the class counts except on test days (D4). Labels
+  exist for every day; val and test labels are never read for a modelling decision (C2).
 
 ## Batch/online parity
 

@@ -51,11 +51,16 @@ class DayGrid:
     update_count: np.ndarray  # int32, every message in the interval
     book_age_ms: np.ndarray  # int32
     top10_changes: np.ndarray  # int32, diagnostic only: messages that changed the stored levels
+    top_moves: np.ndarray  # int32, diagnostic only: messages that moved a best price (ADR 0002 C3)
     scale: int
     price_names: list[str] = field(default_factory=list)
     size_names: list[str] = field(default_factory=list)
     rows: int = 0
     gaps: int = 0
+    # diagnostic only (ADR 0002 C3): sum of |OFI_deep| over the messages of usable intervals, and
+    # over those of them that moved a best price (where re-indexing can occur)
+    deep_abs_msg: float = 0.0
+    deep_abs_msg_moved: float = 0.0
 
     def mid(self) -> np.ndarray:
         """Raw Float64 mid of the as-of row: `(bid_0_price + ask_0_price) / 2` as stored."""
@@ -95,6 +100,8 @@ def build_day(
     v_deep = deep_ofi(ticks, size, block)
     changed = np.zeros(len(ts), bool)
     changed[1:] = (ticks[1:] != ticks[:-1]).any(axis=1) | (size[1:] != size[:-1]).any(axis=1)
+    moved = np.zeros(len(ts), bool)
+    moved[1:] = (ticks[1:, :2] != ticks[:-1, :2]).any(axis=1)
 
     midnight = _midnight_ms(day)
     n0 = -(-(int(ts[0]) - midnight) // grid_ms)
@@ -117,8 +124,10 @@ def build_day(
     if (usable & (undefined[hi] - undefined[lo] > 0)).any():
         raise RuntimeError(f"{day}: a usable interval holds a message without OFI")
     net, absolute = interval_sums(v, lo, hi)
-    net_deep, _ = interval_sums(v_deep, lo, hi)  # NaN exactly where v is NaN
+    net_deep, abs_deep = interval_sums(v_deep, lo, hi)  # NaN exactly where v is NaN
+    _, abs_deep_moved = interval_sums(np.where(moved, v_deep, 0.0), lo, hi)
     top = np.concatenate(([0], np.cumsum(changed)))
+    moves = np.concatenate(([0], np.cumsum(moved)))
 
     return DayGrid(
         ts_ns=g * 1_000_000,
@@ -131,9 +140,12 @@ def build_day(
         update_count=np.where(usable, hi - lo, -1).astype(np.int32),
         book_age_ms=np.where(usable, g - ts[idx], -1).astype(np.int32),
         top10_changes=np.where(usable, top[hi] - top[lo], -1).astype(np.int32),
+        top_moves=np.where(usable, moves[hi] - moves[lo], -1).astype(np.int32),
         scale=scale,
         price_names=price_names,
         size_names=size_names,
         rows=len(ts),
         gaps=int((np.diff(ts) > gap_max_ms).sum()),
+        deep_abs_msg=float(abs_deep[usable].sum()),
+        deep_abs_msg_moved=float(abs_deep_moved[usable].sum()),
     )

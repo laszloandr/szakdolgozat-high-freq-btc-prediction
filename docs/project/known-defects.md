@@ -13,10 +13,10 @@ and this list had missed. The Phase column refers to `implementation-plan.md` §
 | ID | Title | Severity | Phase | Status |
 |---|---|---|---|---|
 | D1 | Normalisation looks ahead | critical | 3, 5 | in progress (phase 3: `stats_for(D)` merges D−k…D−1 only, with perturbation tests; applied when samples are read in phase 5) |
-| D2 | Labels computed from z-scored prices | critical | 4 | open |
+| D2 | Labels computed from z-scored prices | critical | 4 | done (phase 4: `hft.labels.forward` takes integer half-ticks and block ids only; acceptance tests in `tests/test_labels.py`) |
 | D3 | Windows and horizons ignore gaps and irregular sampling | high | 2, 3, 5 | in progress (phase 2: per-day gap counts, `segment` and `valid` in the ingest; phase 3: block ids and the 200 ms grid with the edge rule; windows in phase 5) |
 | D4 | No embargo; validation doubles as test | high | 5, 7 | open |
-| D5 | Label threshold was only ever applied to z-scores | high | 4 | open |
+| D5 | Label threshold was only ever applied to z-scores | high | 4 | in progress (phase 4: legacy α in config as a comment; `label_report` evidence from train days, run `20261212T115710Z-52db4a`; the developer sets the value at the gate) |
 | D6 | Backtest ignores costs, spread, latency | high | 8 | open |
 | D7 | Raw files overlap; `origin_time` unreliable | medium | 2 | superseded (the lakeapi/Binance source is gone; the Bybit ingest writes one file per day with `ts` as the clock and sequence checks) |
 | D8 | Import-time CUDA side effects and CUDA-only code paths | blocker on macOS | 1, 6 | in progress (phase 1: `hft.device`, import-silence and forbidden-pattern tests; DeepLOB forward pass in phase 6) |
@@ -26,7 +26,7 @@ and this list had missed. The Phase column refers to `implementation-plan.md` §
 | D12 | Documentation describes a WSL/RAPIDS setup | low | 0, 10 | in progress (short README in phase 0) |
 | D13 | Validation round-trips through a temp parquet and couples to the training loader | medium | 7 | open |
 | D14 | Predictions are permuted in time and stamped one window early | critical | 7 | open |
-| D15 | float16 storage makes raw prices infinite | high | 3, 4 | in progress (phase 3: cache prices as int32 ticks, sizes float32, mid float64 from ticks; labels in phase 4) |
+| D15 | float16 storage makes raw prices infinite | high | 3, 4 | done (phase 3: cache prices as int32 ticks, sizes float32, mid float64 from ticks; phase 4: labels from int64 half-ticks) |
 | D16 | Evaluation parameters are not bound to the trained model | medium | 6, 7 | open |
 | D17 | Failures are swallowed and output looks complete | medium | 1 (rule), all | in progress (phase 1: runner records failures and writes no output; hygiene test forbids swallowed exceptions and global warning filters) |
 | D18 | Feature column layout is implicit | low | 3, 6 | in progress (phase 3: layout fixed in `represent.level_block`, columns written to `meta.json`; model check in phase 6) |
@@ -65,7 +65,7 @@ from 51 % FLAT (validation report) to 19 % FLAT (March report) is consistent wit
 and threshold from config.
 Normalised arrays are never passed to label code; enforce it by type or by function signature.
 
-**Acceptance tests (`tests/invariants/test_labels.py`).**
+**Acceptance tests (`tests/test_labels.py`).**
 - Labels are identical for two feature caches built with different normalisation settings.
 - Hand-built price path with known forward returns yields the expected classes at the boundary
   (`r` just above / below the threshold).
