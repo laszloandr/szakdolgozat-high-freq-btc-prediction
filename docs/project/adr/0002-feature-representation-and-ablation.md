@@ -2,7 +2,7 @@
 
 - **Status:** partly accepted, 2026-12-08.
   - Section A: decided by the developer: items 1–5 on 2026-12-06, item 6 on 2026-12-07, items 7–18
-    on 2026-12-08, item 19 on 2026-12-11 (its σ floor on 2026-12-12), item 20 on 2026-12-12.
+    on 2026-12-08, item 19 on 2026-12-11 (its σ floor on 2026-12-12), items 20 and 21 on 2026-12-12.
   - Section B: the developer's requirements of 2026-12-07.
   - Section C: proposals and experiments; C2 and C3 approved by the developer on 2026-12-12, C1
     still needs approval.
@@ -307,6 +307,28 @@ so.
       - The embargo check (phase 5) must cover window + horizon + stride; one embargo day does.
     - **Rejected by the developer:** a coarser grid for a longer window, a multi-scale second
       branch, and summary columns of the longer past.
+
+21. **Calibration of the predicted probabilities (decision 27, 2026-12-12): reported for every
+    evaluated model.**
+    - **Why.** Every prediction carries its three class probabilities (`Predictions.proba`), and the
+      developer wants to read them as the model's confidence per decision. A network's softmax output
+      is often over-confident: among the points it gives `P(UP) = 0.65`, far fewer than 65 % may be
+      UP. Only a calibration check says how far the numbers can be taken literally.
+    - **What (phase 7, `eval/metrics.py` and the report):** per split evaluated (val; test only in
+      the final evaluation), for each class:
+      - a reliability table: the predictions binned by their probability for that class, with per
+        bin the count, the mean predicted probability and the observed frequency of the class;
+      - the expected calibration error (the count-weighted mean gap between the two);
+      - the same per publication regime where a split contains both.
+
+      The bins are fixed when phase 7 is planned (for example 10 equal-width bins).
+    - **Status:** reported next to log-loss; **not** a selection metric of the ablation (A14 is
+      unchanged).
+    - **Later, not decided:** a backtest rule that trades only when the model is confident enough
+      (for example `P(UP) >` a cut-off). The cut-off would be a strategy value, chosen on val by the
+      developer in phase 8, and only meaningful if the calibration check shows usable probabilities.
+      A post-hoc recalibration (for example temperature scaling fitted on val) is likewise a later
+      decision.
 
 ## B. Requirements of 2026-12-07 (developer)
 

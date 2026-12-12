@@ -76,6 +76,9 @@ Always reported together, per split:
 - per-class precision / recall / F1
 - macro F1, directional F1 (mean of UP and DOWN F1), MCC
 - log-loss when the model outputs probabilities
+- calibration of the probabilities: per class a reliability table (count, mean predicted
+  probability and observed frequency per probability bin) and the expected calibration error
+  (decision 27, ADR 0002 A21); reported, not a selection metric
 - the same metrics **per day**, then mean ± std across days
 - the same metrics **per publication regime** (before / after 2026-03-19, ADR 0002) wherever a split
   contains both

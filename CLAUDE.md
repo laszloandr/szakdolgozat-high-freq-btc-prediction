@@ -157,7 +157,8 @@ Decided so far:
   thresholds (ADR 0003 C1–C7); the trading fee: Bybit spot taker, 0.1 % per side, 20 bps a round
   trip (11, ADR 0003 A5); a 5-minute window as the candidate, set from the phase-6 timing (20,
   ADR 0002 A20); at the phase-4 gate, horizon 10 minutes and threshold 20 bps, the round-trip fee (ADR 0003 A6);
-  they may be revisited only after the ablation (ADR 0002 C4).
+  they may be revisited only after the ablation (ADR 0002 C4); every evaluated model reports the
+  calibration of its probabilities (27, ADR 0002 A21).
 
 Still open:
 - the window of the ablation, `W` = 100 or 1500 (5 min), from the phase-6 timing; multi-scale input
