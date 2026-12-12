@@ -29,7 +29,7 @@ Status:
     alignment fields in the label meta) are fixed;
   - gate passed 2026-12-12: horizon 600 s, threshold 20 bps, the round-trip fee (ADR 0003 A6;
     first set to 10 bps, raised the same day); revisited only after the ablation (ADR 0002 C4);
-    `hft run` runs
+    label cache built by run `20261212T142835Z-c15ffe` (583 days, 242 MB); `hft run` runs
     `features → feature_report → label_report → labels`.
 - Decision 26 (2026-12-11): a scalar deep OFI column, `net_ofi_deep` (ADR 0002 A19). It amends the
   phase-3 `features` stage on the phase-4 branch (Phase 3, "Amendment"). Built 2026-12-12; σ floor

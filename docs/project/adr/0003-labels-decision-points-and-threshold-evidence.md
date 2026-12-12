@@ -281,7 +281,10 @@ phase-4 evidence and sets no value.
 - Phase 4 builds `hft.labels` (label function, evidence, stages), the `label_evidence` and `labels`
   config sections, and the tests of D2 and D5. The validity-reviewer reviews it before the gate.
   **Built 2026-12-12**; the evidence is the `label_report` of run `20261212T120755Z-0554c0`
-  (452 train days, `report.md` and `report.json` under `cache/label_report/918716e8…`).
+  (452 train days, `report.md` and `report.json` under `cache/label_report/918716e8…`; the run
+  `20261212T142835Z-c15ffe` at `a5da7aa` reproduced it byte for byte under `f9555079…`). The label
+  cache for 10 minutes and 20 bps was built by that run: `cache/labels/3333e987…`, 583 days, 242 MB;
+  train 8.5 % DOWN / 83.1 % FLAT / 8.4 % UP; no class counts for the 64 test days.
 - No result-producing training starts before the gate sets the horizon and the threshold.
 - Phase 5 implements decision 19 in `WindowDataset` and reads the label cache; a valid sample needs
   `y[j] ≠ −1`, which already implies that the horizon stays in the window's block.
