@@ -158,7 +158,8 @@ Decided so far:
 
 Still open:
 - horizon and threshold, from the `label_report` evidence at the phase-4 gate (ADR 0003 D);
-- window length and multi-scale input (20);
+- the window of the ablation, `W` = 100 or 1500 (5 min), from the phase-6 timing; multi-scale input
+  and a coarser grid are dropped (20, ADR 0002 A20);
 - margin, confidence level and block length of the ablation's retention rule (24): deferred; the
   plan for E0 must ask for them before any ablation run;
 - LSTM dropout, batch size;

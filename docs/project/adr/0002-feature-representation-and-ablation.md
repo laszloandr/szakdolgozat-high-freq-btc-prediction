@@ -2,7 +2,7 @@
 
 - **Status:** partly accepted, 2026-12-08.
   - Section A: decided by the developer: items 1–5 on 2026-12-06, item 6 on 2026-12-07, items 7–18
-    on 2026-12-08, item 19 on 2026-12-11 (its σ floor on 2026-12-12).
+    on 2026-12-08, item 19 on 2026-12-11 (its σ floor on 2026-12-12), item 20 on 2026-12-12.
   - Section B: the developer's requirements of 2026-12-07.
   - Section C: proposals and experiments; C2 and C3 approved by the developer on 2026-12-12, C1
     still needs approval.
@@ -284,6 +284,29 @@ so.
       depth-weighted microprice) and the vector-valued multi-level OFI (one column per level). A
       vector costs about 1 GB per level and one experiment per column choice; the larger LSTM input
       itself would be negligible, because the auxiliary block bypasses the convolutions (B7).
+
+20. **Window length (decision 20, 2026-12-12): a 5-minute window is the candidate; timing decides.**
+    - **Why.** With a horizon of several minutes, 20 s of history may say little about where the
+      price goes. Of the ways to show the model more history (a longer window on the 200 ms grid, a
+      coarser grid, a coarse second branch, summary columns), the developer keeps only the first.
+    - **Plan.**
+      - The window length `W` becomes a config value in phase 5; the dataset already requires the
+        whole window `j − W + 1 … j` inside one block and one UTC day.
+      - In phase 6, before E0, the training time is measured with `W` = 100 (20 s) and `W` = 1500
+        (5 min) on the same days, device and batch size.
+      - The developer then sets the window for the whole ablation; it stays fixed through it (B8).
+    - **Measured on train days (2026-12-12, feature cache of run `20261212T120755Z-0554c0`):**
+      the share of usable grid points with a full window is 99.97 % at `W` = 100 and 99.56 % at
+      `W` = 1500 (200 ms regime 99.62 %, 100 ms regime 99.44 %). The worst day, 2026-04-26, keeps
+      99.59 % and 94.34 %.
+    - **Consequences of `W` = 1500.**
+      - E0 is no longer the paper's input (100 × 40) but the paper's network on a 1500 × 40 window;
+        the results are reported as such.
+      - The LSTM runs over about 15 times as many steps, so a run may take about 15 times as long;
+        the phase-6 measurement replaces this estimate.
+      - The embargo check (phase 5) must cover window + horizon + stride; one embargo day does.
+    - **Rejected by the developer:** a coarser grid for a longer window, a multi-scale second
+      branch, and summary columns of the longer past.
 
 ## B. Requirements of 2026-12-07 (developer)
 
