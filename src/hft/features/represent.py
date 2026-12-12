@@ -18,7 +18,7 @@ import numpy as np
 PRICE_REPRS = ("raw", "ticks", "bps")
 VOLUME_REPRS = ("raw", "log1p")
 DERIVED_AUX = ("mid_return", "obi_l1", "obi_l10")
-STORED_AUX = ("net_ofi", "absolute_ofi_sum", "update_count", "book_age_ms")
+STORED_AUX = ("net_ofi", "absolute_ofi_sum", "net_ofi_deep", "update_count", "book_age_ms")
 AUX_COLUMNS = DERIVED_AUX + STORED_AUX
 # Diagnostics only, never model inputs: they encode Bybit's publication regime (ADR 0002 A16).
 DIAGNOSTIC_AUX = ("update_count", "book_age_ms")

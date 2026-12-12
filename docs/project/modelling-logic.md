@@ -64,6 +64,7 @@ Short definitions; the sections below give the details. Units in brackets.
 | OFI (order flow imbalance) | How the best bid and best ask changed from one message to the next: liquidity added at the bid or removed from the ask is positive (Cont–Kukanov–Stoikov rules, section 3.3). OBI is the state; OFI is the change that produced it. | BTC | best bid size 5 → 8 at the same price: +3 |
 | `net_ofi` | Sum of the per-message OFI over the interval. Net buying (+) or selling (−) pressure in the last 200 ms. | BTC | +13 then −13 → 0 |
 | `absolute_ofi_sum` | Sum of the absolute per-message OFI over the interval: how much the top of the book moved, regardless of direction. | BTC | +13 then −13 → 26 |
+| `net_ofi_deep` | The same OFI rules applied to each level 1–9 (ranks below the best), summed, then summed over the interval. Flow below the best level, which `net_ofi` does not see. A best-price move re-indexes the ranks and adds their whole size (decision 26, ADR 0002 A19). | BTC | bid level 3 size 4 → 6 at the same price: +2 |
 | `update_count` | Number of Bybit messages in the interval, including those that only changed levels below the top 10. Publication activity, not the number of trades or orders. **Diagnostic only, never a model input** (decision 2026-12-08). | count | 0, 1 or 2 |
 | `top10_changes` | Diagnostic only: messages in the interval that changed one of the stored 10 levels. | count | |
 | `book_age_ms` | Time since the as-of message: `g − ts`. How old the book state at `g` is. It mostly reflects Bybit's push timing. **Diagnostic only, never a model input** (decision 2026-12-08). | ms | message at …00.347, `g` = …00.400 → 53 |
@@ -243,6 +244,7 @@ For each grid interval `(g − 200 ms, g]`, using only messages of `g`'s block:
 |---|---|---|
 | `net_ofi` | `Σ OFIₙ` over the interval's messages | flow, signed |
 | `absolute_ofi_sum` | `Σ |OFIₙ|` | flow magnitude |
+| `net_ofi_deep` | `Σ OFI_deepₙ`, levels 1–9 (decision 26) | flow below the best level, signed |
 | `update_count` | number of messages in the interval, including those that change only levels below the top 10 (22–23 % of messages on measured days) | publication activity, **not** event count |
 | `book_age_ms` | `g − ts` of the as-of message | diagnostic only (section 3.5) |
 
@@ -363,8 +365,9 @@ the price columns and of the size columns does.
   days only**, so no val or test information enters the normalisation. A day on which a floor binds is
   recorded, not hidden.
 - **Storage (decided, decision 23).** Stored per day: one un-normalised, representation-independent
-  grid in `.npy` files, 46 columns, about 47 GB in all. It holds `ts`, the block id, 20 prices as
-  integer ticks, 20 sizes, `net_ofi`, `absolute_ofi_sum`, `update_count` and `book_age_ms`.
+  grid in `.npy` files, 47 columns, about 48 GB in all. It holds `ts`, the block id, 20 prices as
+  integer ticks, 20 sizes, `net_ofi`, `absolute_ofi_sum`, `net_ofi_deep` (decision 26),
+  `update_count` and `book_age_ms`.
   - Computed when samples are read: the mid (from the level-0 ticks, exactly the raw mid that the
     labels use), `mid_return`, OBI, the representation and the z-score.
   - The per-day statistics for every representation are computed in one pass.
@@ -394,8 +397,9 @@ UP if r > +threshold, DOWN if r < −threshold, FLAT otherwise
   same unit.
 - Measured scale (sample days): median `|r|` 0.5–2.1 bps at 10 s, 1.9–5.6 bps at 60 s; spread about
   0.01 bps; trading fees are typically of the order of 10 bps per side (exact value: decision 11).
-  **Proposed (decision 18):** candidate horizons from 5 s up to 15 min, because short horizons move
-  less than the fee.
+  **Decided (decision 18, ADR 0003 A1):** the evidence covers 5 s, 10 s, 30 s, 1, 2, 5, 10 and
+  15 min, because short horizons move less than the fee; it shows round-trip cost levels of 2, 5,
+  10 and 20 bps, and the threshold is a fixed number in bps (ADR 0003 A2, A4).
 
 Kept from the original: three classes by a threshold on the forward return.
 
@@ -451,9 +455,9 @@ which of them become samples:
   horizon, so they are nearly the same sample. Training on every one costs 5× the time for little new
   information. With `stride = 5` (**decided**) a training epoch (one pass over the training samples)
   uses every 5th point, i.e. one per second. Kept from the original: index-based windows with a stride.
-  **Proposed (decision 19):** a new random offset in each epoch (offset 0–4), so that over several epochs every grid
+  **Decided (decision 19, ADR 0003 A3):** a new random offset in each epoch (offset 0–4), so that over several epochs every grid
   point serves as a decision point and none is skipped systematically.
-- **Evaluation and backtest (proposed, decision 19):** `stride = 1`, a decision every 200 ms, as a live system
+- **Evaluation and backtest (decided, decision 19):** `stride = 1`, a decision every 200 ms, as a live system
   would make. There is no "relevant point" to miss: the model is asked at every point.
 - Train samples are shuffled with a seed; val and test stay in time order. Data is read from per-day
   memory-mapped files and never loaded whole.

@@ -116,6 +116,7 @@ def test_schema_order():
         "obi_l10",
         "net_ofi",
         "absolute_ofi_sum",
+        "net_ofi_deep",
         "update_count",
         "book_age_ms",
     )
@@ -123,5 +124,12 @@ def test_schema_order():
 
 def test_regime_dependent_columns_are_never_model_inputs():
     assert DIAGNOSTIC_AUX == ("update_count", "book_age_ms")
-    assert MODEL_AUX == ("mid_return", "obi_l1", "obi_l10", "net_ofi", "absolute_ofi_sum")
+    assert MODEL_AUX == (
+        "mid_return",
+        "obi_l1",
+        "obi_l10",
+        "net_ofi",
+        "absolute_ofi_sum",
+        "net_ofi_deep",  # decision 26
+    )
     assert set(MODEL_AUX) | set(DIAGNOSTIC_AUX) == set(AUX_COLUMNS)

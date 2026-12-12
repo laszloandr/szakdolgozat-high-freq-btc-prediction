@@ -132,6 +132,43 @@ class FeatureReportConfig(Section):
     regime_switch: date  # first day of Bybit's 100 ms publication regime (ADR 0001)
 
 
+def _distinct_non_negative(name: str, values: tuple[float, ...]) -> tuple[float, ...]:
+    if not values:
+        raise ValueError(f"{name} is empty")
+    if len(set(values)) != len(values):
+        raise ValueError(f"{name} has duplicates: {list(values)}")
+    if any(v < 0 for v in values):
+        raise ValueError(f"{name} has a negative value: {list(values)}")
+    return values
+
+
+class LabelEvidenceConfig(Section):
+    """The `label_report` stage: candidates for the phase-4 gate (ADR 0003 A1, A2, C3, C5).
+
+    Horizons are durations in seconds; thresholds and cost levels are in bps of the mid.
+    """
+
+    horizons_s: tuple[float, ...]
+    thresholds_bps: tuple[float, ...]
+    cost_levels_bps: tuple[float, ...]
+
+    @model_validator(mode="after")
+    def _lists(self) -> Self:
+        _distinct_non_negative("horizons_s", self.horizons_s)
+        _distinct_non_negative("thresholds_bps", self.thresholds_bps)
+        _distinct_non_negative("cost_levels_bps", self.cost_levels_bps)
+        if any(c == 0 for c in self.cost_levels_bps):
+            raise ValueError("cost_levels_bps must be positive")
+        return self
+
+
+class LabelsConfig(Section):
+    """The `labels` stage: one horizon and one threshold, set at the phase-4 gate (ADR 0003 D)."""
+
+    horizon_s: float
+    threshold_bps: float = Field(ge=0)
+
+
 DateRange = tuple[date, date]
 
 
@@ -173,10 +210,24 @@ class Config(Section):
     features: FeaturesConfig | None = None
     splits: SplitsConfig | None = None
     feature_report: FeatureReportConfig | None = None
+    label_evidence: LabelEvidenceConfig | None = None
+    labels: LabelsConfig | None = None
 
     @model_validator(mode="after")
     def _cross_sections(self) -> Self:
         f, s = self.features, self.splits
+        horizons = list(self.label_evidence.horizons_s) if self.label_evidence else []
+        horizons += [self.labels.horizon_s] if self.labels else []
+        if horizons:
+            if f is None:
+                raise ValueError("label horizons need the features section (grid_ms)")
+            for h in horizons:
+                ms = h * 1000
+                if h <= 0 or h >= 86_400 or abs(ms - round(ms)) > 1e-6 or round(ms) % f.grid_ms:
+                    raise ValueError(
+                        f"horizon {h} s must be a positive multiple of grid_ms ({f.grid_ms} ms) "
+                        "shorter than one day"
+                    )
         if f is not None and s is not None:
             warmup_days = (s.warmup[1] - s.warmup[0]).days + 1
             if warmup_days != f.norm_days:

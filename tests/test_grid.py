@@ -136,6 +136,55 @@ def test_update_count_counts_every_message_top10_changes_only_changed_ones():
     assert g.net_ofi[unchanged] == 0.0 and g.net_ofi[level9] == 0.0
 
 
+def test_net_ofi_deep_sees_a_deep_change_that_net_ofi_misses():
+    # ask level 9 size 10 -> 99 at an unchanged price: CKS ask rule -(99 - 10) (decision 26)
+    deep = dict(B, ask_9_size=99.0)
+    g = grid([100, 250, 450, 650], [B, B, deep, deep])
+    ms = (g.ts_ns // 1_000_000 - midnight_ms(DAY)).tolist()
+    unchanged, level9 = ms.index(400), ms.index(600)
+    assert g.net_ofi_deep.dtype == np.float32
+    assert g.net_ofi_deep[unchanged] == 0.0
+    assert g.net_ofi_deep[level9] == pytest.approx(-89.0)
+    assert g.net_ofi[level9] == 0.0
+
+
+def test_net_ofi_deep_sums_the_messages_of_an_interval():
+    # two messages in (200, 400]: bid level 1 2 -> 5 (+3), then 5 -> 4 (-1)
+    b1, b2 = dict(B, bid_1_size=5.0), dict(B, bid_1_size=4.0)
+    g = grid([100, 250, 300, 450], [B, b1, b2, b2])
+    ms = (g.ts_ns // 1_000_000 - midnight_ms(DAY)).tolist()
+    assert g.net_ofi_deep[ms.index(400)] == pytest.approx(2.0)
+
+
+def test_top_moves_counts_messages_that_move_a_best_price():
+    # diagnostic for ADR 0002 C3: messages in the interval that changed a best bid or ask price
+    up = book_row(60_000.1, 60_000.2)
+    sized7 = dict(B, bid_0_size=7.0)
+    g = grid([100, 250, 300, 450, 650, 850], [B, up, B, B, sized7, sized7])
+    ms = (g.ts_ns // 1_000_000 - midnight_ms(DAY)).tolist()
+    assert g.top_moves[ms.index(400)] == 2  # up, then back down
+    assert g.top_moves[ms.index(600)] == 0  # same prices
+    assert g.top_moves[ms.index(800)] == 0  # a size change only
+    assert (g.top_moves[g.block < 0] == -1).all()
+
+
+def test_per_message_deep_flow_on_best_price_moves():
+    # ADR 0002 C3: |OFI_deep| of messages that moved a best price, against all messages
+    deep_only = dict(B, bid_3_size=9.0)  # bid level 3: 4 -> 9, +5, best prices unchanged
+    g = grid([100, 250, 450, 650], [B, B, deep_only, deep_only])
+    assert g.deep_abs_msg == pytest.approx(5.0) and g.deep_abs_msg_moved == 0.0
+    up = book_row(60_000.1, 60_000.2)  # every rank re-indexes
+    g2 = grid([100, 250, 450, 650], [B, B, up, up])
+    assert g2.deep_abs_msg_moved == g2.deep_abs_msg > 0
+
+
+def test_net_ofi_deep_zero_in_an_empty_interval_and_nan_where_unusable():
+    g = grid([100, 300, 1500, 1700, 5000, 5200])
+    ms = (g.ts_ns // 1_000_000 - midnight_ms(DAY)).tolist()
+    assert g.net_ofi_deep[ms.index(800)] == 0.0 and g.block[ms.index(800)] >= 0
+    assert np.isnan(g.net_ofi_deep[g.block < 0]).all()
+
+
 def test_mid_is_float64_and_equals_raw_mid():
     g = grid([200, 400])
     mid = g.mid()

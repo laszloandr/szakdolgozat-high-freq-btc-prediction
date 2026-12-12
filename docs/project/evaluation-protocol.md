@@ -46,6 +46,10 @@ y    = UP if r > +threshold, DOWN if r < -threshold, else FLAT
   or volatility). Which, and its value, is config.
 - Anything that helps choose the threshold is computed on the **train split only**. The same holds
   for the σ floors of the normalisation (decision 15).
+- The threshold is a fixed number in bps (ADR 0003 A4); the evidence is the `label_report` stage:
+  per candidate horizon, the |r| distribution, exact zeros, the class balance per candidate threshold
+  pooled and per day, the shares above the cost levels and the median spread, in total and per
+  publication regime (ADR 0003 C3–C6).
 - When asked to propose label values, deliver evidence (distribution of `|r|` at the horizon, share
   of exact zeros, class balance per candidate, spread in the same units) and let the user set the
   config.
@@ -72,6 +76,9 @@ Always reported together, per split:
 - per-class precision / recall / F1
 - macro F1, directional F1 (mean of UP and DOWN F1), MCC
 - log-loss when the model outputs probabilities
+- calibration of the probabilities: per class a reliability table (count, mean predicted
+  probability and observed frequency per probability bin) and the expected calibration error
+  (decision 27, ADR 0002 A21); reported, not a selection metric
 - the same metrics **per day**, then mean ± std across days
 - the same metrics **per publication regime** (before / after 2026-03-19, ADR 0002) wherever a split
   contains both
@@ -120,9 +127,11 @@ changes one setting against its reference:
 | E5 | selected | `log1p` | + `obi_l1`, `obi_l10` | E4 |
 | E6 | selected | `log1p` | + `net_ofi` | E5 |
 | E7 | selected | `log1p` | + `absolute_ofi_sum` | E6 |
+| E8 | selected | `log1p` | + `net_ofi_deep` | E7 |
 
 `update_count` and `book_age_ms` are diagnostics only and never model inputs (ADR 0002 A16), so
-the former E8 and E9 are dropped.
+the former E8 and E9 are dropped. The number E8 is reused for the deep order flow column
+`net_ofi_deep` (decision 26, ADR 0002 A19 and C2, approved 2026-12-12).
 
 Rules:
 - "raw" is before the causal z-score; every variant gets the same normalisation.
@@ -166,6 +175,8 @@ Does the older 200 ms-regime data help or hurt?
 
 - Fees per side, latency and position sizing are config values. Config validation rejects zero fees
   and zero latency unless a field explicitly marks the run as a frictionless diagnostic.
+- Fee: Bybit spot taker, 0.1 % per side (20 bps a round trip), decided 2026-12-12 (ADR 0003 A5).
+  The spread is not added separately: fills at the ask and the bid pay it.
 - Buys fill at the ask, sells at the bid. Never at mid.
 - A signal produced at tick `j` can only trade at a later tick.
 - The market is 24/7: no sessions, no end-of-day close, annualisation on calendar days.

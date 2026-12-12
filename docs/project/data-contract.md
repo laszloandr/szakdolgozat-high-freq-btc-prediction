@@ -7,9 +7,9 @@ One loader serves every model. A model declares what it needs (`DataSpec`); it n
 ```
 lob/bybit-spot-BTCUSDT/YYYY-MM-DD.parquet       one file per UTC day; the immutable input
 lob/bybit-spot-BTCUSDT/_manifest/YYYY-MM-DD.json per-day record: source, raw sha256, checks, status
-cache/features/<key>/date=YYYY-MM-DD/{ts,block,price,size,net_ofi,absolute_ofi_sum,update_count,book_age_ms}.npy, meta.json
+cache/features/<key>/date=YYYY-MM-DD/{ts,block,price,size,net_ofi,absolute_ofi_sum,net_ofi_deep,update_count,book_age_ms}.npy, meta.json
 cache/features/<key>/stats/YYYY-MM-DD.json       per-day sufficient statistics, every representation
-cache/labels/<key>/date=YYYY-MM-DD/{y.npy,meta.json}   separate cache: a label change does not rebuild features
+cache/labels/<key>/date=YYYY-MM-DD/y.npy, meta.json   separate cache: a label change does not rebuild features
 runs/<run_id>/                                   one directory per run (pipeline or ingest)
 scratch/                                         ad-hoc output from notebooks; never read by the pipeline
 ```
@@ -116,12 +116,26 @@ not −2, because the 3 BTC are a new, higher level. The first message of a bloc
 OFI measures changes in displayed liquidity from placements, cancellations and executions together;
 it is not traded flow, which this archive does not contain.
 
+**Deep OFI** (decision 26, ADR 0002 A19). The same rules applied to each level `k = 1 … depth−1`
+(the best level excluded), with `P, q` the price and size of rank `k` of each side, summed without
+weights:
+
+```
+OFI_deep[n] = Σ_{k=1..depth−1} (e_bid,k[n] + e_ask,k[n])
+```
+
+Levels are ranks (Xu, Gould and Howison 2019). When a best price moves, every deeper rank shifts and
+compares two different price levels; for example, when the best bid is taken out, the bid side adds
+`−Σ_{k≥1} q_bid,k[n−1]`. A new level inside the top `depth` pushes the old last rank out of view,
+which counts as a removal. `OFI_deep` is undefined exactly where `OFI` is.
+
 Per grid interval `(g − grid_ms, g]`, using the messages of `g`'s block only:
 
 | Column | Definition |
 |---|---|
 | `net_ofi` | sum of `OFI[n]` |
 | `absolute_ofi_sum` | sum of `abs(OFI[n])` |
+| `net_ofi_deep` | sum of `OFI_deep[n]` (decision 26) |
 | `update_count` | number of messages, including those that change only levels below the top 10 (22–23 % of messages on the measured days). Observed publication activity, not the number of market events (decision 2026-12-08). |
 | `book_age_ms` | `g` minus the `ts` of the as-of message |
 
@@ -129,7 +143,7 @@ Per grid interval `(g − grid_ms, g]`, using the messages of `g`'s block only:
 publication regime.
 
 - Inside a block, an interval with no message is an observation. Bybit skips an interval only when
-  the book did not change, so the count is 0, both OFI sums are 0 and the age grows.
+  the book did not change, so the count is 0, the OFI sums are 0 and the age grows.
 - A grid point outside a block, or the first of a block (decision 22), has block −1. Its aggregates
   are never used and never stand in as zeros.
 - Comparability across the 2026-03-19 publication switch (about 1 message per interval before it,
@@ -227,10 +241,10 @@ from the first grid point at or after the day's first `ts` to the last one at or
 | `block.npy` | int32 `[n]` | block id; −1 = unusable (gap, invalid row, first point of a block) |
 | `price.npy` | int32 `[n, 2·depth]` | `ask_{i}_price`, `bid_{i}_price` as integer ticks of the as-of row; exact (at most about 1.3 million) |
 | `size.npy` | float32 `[n, 2·depth]` | `ask_{i}_size`, `bid_{i}_size` of the as-of row, BTC |
-| `net_ofi.npy`, `absolute_ofi_sum.npy` | float32 `[n]` | interval aggregates (see above), from float64 per-message OFI |
+| `net_ofi.npy`, `absolute_ofi_sum.npy`, `net_ofi_deep.npy` | float32 `[n]` | interval aggregates (see above), from float64 per-message OFI |
 | `update_count.npy`, `book_age_ms.npy` | int32 `[n]` | interval aggregates |
 
-- 46 columns, about 188 bytes per point: about 81 MB a day and 47 GB for the 583 days. A size check
+- 47 columns, about 192 bytes per point: about 83 MB a day and 48 GB for the 583 days. A size check
   against free disk runs before building.
 - `meta.json` names the columns of `price` and `size` in order, the tick, `grid_ms`, `depth`, the gap
   threshold and the schema version.
@@ -288,9 +302,9 @@ Auxiliary columns, schema order:
 | `mid_return` | `mid[j] / mid[j−1] − 1` between neighbouring grid points of one block, from Float64 mid |
 | `obi_l1` | `(bid_0_size − ask_0_size) / (bid_0_size + ask_0_size)`, raw sizes |
 | `obi_l10` | the same with sizes summed over levels 0 … depth−1 |
-| `net_ofi`, `absolute_ofi_sum` | see "Per-message OFI and interval aggregates" |
+| `net_ofi`, `absolute_ofi_sum`, `net_ofi_deep` | see "Per-message OFI and interval aggregates" |
 
-The model's auxiliary columns are these five. `update_count` and `book_age_ms` are stored and have
+The model's auxiliary columns are these six. `update_count` and `book_age_ms` are stored and have
 statistics for the feature report, but are never model inputs (ADR 0002 A16).
 
 - `mid` is the raw `(bid_0_price + ask_0_price) / 2` of the as-of row, computed from the level-0
@@ -336,6 +350,15 @@ statistics for the feature report, but are never model inputs (ADR 0002 A16).
 - Decision time is the grid point `t`. The future price is the mid at grid point `t + horizon`, which
   must be in the same block as `t`; otherwise the label is `-1`.
 - Label rules are in `evaluation-protocol.md`; label values are config.
+- Computed exactly in integers: `mid2 = ask_0 + bid_0` in ticks (twice the mid), `d = mid2[t+h] −
+  mid2[t]`; `r > θ` is `d · 10⁴ > θ_bps · mid2[t]`. The label function refuses float input (ADR 0003
+  C7).
+- `t + h` must lie in the same continuous run of one block id as `t`, inside the day; otherwise −1.
+- Stored by the `labels` stage (ADR 0003 C4): `cache/labels/<key>/date=D/y.npy`, int8 per grid
+  point, DOWN 0, FLAT 1, UP 2, no label −1; one `meta.json` holds the horizon (seconds and steps),
+  the threshold, the encoding and per day the number of points and the first `ts` (phase 5 checks
+  both against the feature cache, D14), plus the class counts except on test days (D4). Labels
+  exist for every day; val and test labels are never read for a modelling decision (C2).
 
 ## Batch/online parity
 

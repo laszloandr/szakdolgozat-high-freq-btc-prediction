@@ -1,10 +1,11 @@
 # ADR 0002: Time grid, causal normalisation, input representations and the ablation framework
 
 - **Status:** partly accepted, 2026-12-08.
-  - Section A: decided by the developer: items 1–5 on 2026-12-06, item 6 on 2026-12-07, items 7–17
-    on 2026-12-08.
+  - Section A: decided by the developer: items 1–5 on 2026-12-06, item 6 on 2026-12-07, items 7–18
+    on 2026-12-08, item 19 on 2026-12-11 (its σ floor on 2026-12-12), items 20 and 21 on 2026-12-12.
   - Section B: the developer's requirements of 2026-12-07.
-  - Section C: proposals and experiments that still need the developer's approval.
+  - Section C: proposals and experiments; C2 and C3 approved by the developer on 2026-12-12, C1
+    still needs approval.
   - Section D: open values.
 - **Deciders:** the developer (decisions, values and requirements), Claude (evidence, wording and
   proposals).
@@ -232,9 +233,102 @@ so.
       binds only when the rolling σ falls below half the smallest train value. Even then the
       denominator stays at least half the train minimum, so a z-score is at most twice what the train
       minimum itself would give.
-    - On the full-period run (train days) this gives `mid_return` 5.6·10⁻⁶, `obi_l1` 0.250, `obi_l10` 0.176, `net_ofi` 0.088 BTC and `absolute_ofi_sum` 0.078 BTC.
+    - On the full-period run (train days) this gives `mid_return` 5.6·10⁻⁶, `obi_l1` 0.250, `obi_l10` 0.176, `net_ofi` 0.088 BTC and `absolute_ofi_sum` 0.078 BTC; `net_ofi_deep` 0.179 BTC (A19, 2026-12-12).
     - The developer first considered the train minimum itself and chose half, so that genuinely calm
       periods are still scaled by their own σ.
+19. **Deep OFI (decision 26, 2026-12-11): one scalar auxiliary column, `net_ofi_deep`.**
+    - **Why.** No existing auxiliary column sees an imbalance that builds below the best level while
+      the best level stays put. Measured on two train days, 2025-06-16 and 2026-06-01, from the
+      feature cache of run `20261208T172304Z-d5cf15`:
+      - `mid_return`, `obi_l1`, `net_ofi` and `absolute_ofi_sum` use level 0 only;
+      - level 0 holds a median 70–73 % of the 10-level resting size, so `obi_l10` is nearly
+        `obi_l1`: correlation 0.95 on both days;
+      - the imbalance of levels 1–9 alone correlates only 0.63 and 0.38 with `obi_l1`, so the
+        deeper book does carry separate information;
+      - in 31–38 % of 200 ms steps level 0's prices and sizes are unchanged, and in 40–43 % of those
+        steps levels 1–9 change;
+      - level 9 lies a median 53–55 ticks from the mid (about 5 USD, 0.5–0.7 bps).
+      The level block (100 × 40) holds all 10 levels, so the network could in principle learn this
+      itself. The column tests whether an explicit flow summary helps beyond that.
+    - **Definition.** For every pair of consecutive messages in the same block and every level
+      `k = 1 … 9` (level 0, the best bid and ask, excluded), apply the Cont–Kukanov–Stoikov rules of
+      `data-contract.md` to level `k`'s prices and sizes exactly as `net_ofi` does to level 0:
+      `e_k[n] = e_bid,k[n] + e_ask,k[n]`. The per-message value is the unweighted sum
+      `OFI_deep[n] = Σ_{k=1..9} e_k[n]`, in float64.
+    - **Aggregation.** Per grid interval `(g − 200 ms, g]`, `net_ofi_deep` is the sum of
+      `OFI_deep[n]` over the interval's messages, with the rules of `net_ofi`: no value across a
+      block boundary, NaN at unusable points and at a block's first point (edge rule, decision 22), 0
+      for an interval without a message inside a block.
+    - **Storage.** One more float32 column in the grid cache, `net_ofi_deep.npy`: 47 columns, about
+      192 bytes per point, about 1 GB more for the period. The feature cache key changes, so the
+      `features` stage is rebuilt once.
+    - **Normalisation.** Like every auxiliary column: its own causal z-score pair from D−5 … D−1
+      (A6), with a σ floor by the A18 rule (0.5 × the smallest 5-day rolling σ on train).
+      **Decided 2026-12-12: 0.179 BTC.** From run `20261212T112445Z-dbe5fb` (train days only,
+      452 days): the smallest 5-day rolling σ is 0.357 BTC (2026-01-20); median 0.645, q05 0.481.
+    - **Model inputs.** `MODEL_AUX` gains `net_ofi_deep`: K ≤ 6. It enters the ablation as one
+      experiment (C2, approved 2026-12-12).
+    - **Known properties of the rank-based definition** (as in Xu, Gould and Howison, 2019):
+      - **Re-indexing.** When a best price moves, every deeper rank shifts. Level `k` then compares
+        two different price levels, and the CKS price-move branches count the whole rank's size. For
+        example, when the best bid is taken out, each bid rank `k` drops in price, so the bid side
+        adds `−Σ_{k=1..9} q_bid,k` of the previous book. A top-of-book move therefore gives a large
+        `net_ofi_deep` of the same sign as `net_ofi`. On the two days above, 6.9 % and 8.2 % of 200 ms
+        steps contain a best-price move.
+      - **Truncation.** A new price level inside the top 10 pushes the old level 9 out of view; the
+        rank-9 comparison counts that as a removal of its size.
+
+      Both are part of the definition the developer chose. The feature report shows how much they
+      weigh (C3, approved 2026-12-12).
+    - **Rejected by the developer:** further OBI variants (deep-only OBI, distance-weighted OBI,
+      depth-weighted microprice) and the vector-valued multi-level OFI (one column per level). A
+      vector costs about 1 GB per level and one experiment per column choice; the larger LSTM input
+      itself would be negligible, because the auxiliary block bypasses the convolutions (B7).
+
+20. **Window length (decision 20, 2026-12-12): a 5-minute window is the candidate; timing decides.**
+    - **Why.** With a horizon of several minutes, 20 s of history may say little about where the
+      price goes. Of the ways to show the model more history (a longer window on the 200 ms grid, a
+      coarser grid, a coarse second branch, summary columns), the developer keeps only the first.
+    - **Plan.**
+      - The window length `W` becomes a config value in phase 5; the dataset already requires the
+        whole window `j − W + 1 … j` inside one block and one UTC day.
+      - In phase 6, before E0, the training time is measured with `W` = 100 (20 s) and `W` = 1500
+        (5 min) on the same days, device and batch size.
+      - The developer then sets the window for the whole ablation; it stays fixed through it (B8).
+    - **Measured on train days (2026-12-12, feature cache of run `20261212T120755Z-0554c0`):**
+      the share of usable grid points with a full window is 99.97 % at `W` = 100 and 99.56 % at
+      `W` = 1500 (200 ms regime 99.62 %, 100 ms regime 99.44 %). The worst day, 2026-04-26, keeps
+      99.59 % and 94.34 %.
+    - **Consequences of `W` = 1500.**
+      - E0 is no longer the paper's input (100 × 40) but the paper's network on a 1500 × 40 window;
+        the results are reported as such.
+      - The LSTM runs over about 15 times as many steps, so a run may take about 15 times as long;
+        the phase-6 measurement replaces this estimate.
+      - The embargo check (phase 5) must cover window + horizon + stride; one embargo day does.
+    - **Rejected by the developer:** a coarser grid for a longer window, a multi-scale second
+      branch, and summary columns of the longer past.
+
+21. **Calibration of the predicted probabilities (decision 27, 2026-12-12): reported for every
+    evaluated model.**
+    - **Why.** Every prediction carries its three class probabilities (`Predictions.proba`), and the
+      developer wants to read them as the model's confidence per decision. A network's softmax output
+      is often over-confident: among the points it gives `P(UP) = 0.65`, far fewer than 65 % may be
+      UP. Only a calibration check says how far the numbers can be taken literally.
+    - **What (phase 7, `eval/metrics.py` and the report):** per split evaluated (val; test only in
+      the final evaluation), for each class:
+      - a reliability table: the predictions binned by their probability for that class, with per
+        bin the count, the mean predicted probability and the observed frequency of the class;
+      - the expected calibration error (the count-weighted mean gap between the two);
+      - the same per publication regime where a split contains both.
+
+      The bins are fixed when phase 7 is planned (for example 10 equal-width bins).
+    - **Status:** reported next to log-loss; **not** a selection metric of the ablation (A14 is
+      unchanged).
+    - **Later, not decided:** a backtest rule that trades only when the model is confident enough
+      (for example `P(UP) >` a cut-off). The cut-off would be a strategy value, chosen on val by the
+      developer in phase 8, and only meaningful if the calibration check shows usable probabilities.
+      A post-hoc recalibration (for example temperature scaling fitted on val) is likewise a later
+      decision.
 
 ## B. Requirements of 2026-12-07 (developer)
 
@@ -335,6 +429,36 @@ features end up in the final model is decided by the experiments in B8.
    - Caveat: the 100 ms-only arm also has fewer training days, so the regime effect and the data-size
      effect are confounded. An optional third arm separates them: both regimes, subsampled to the same
      number of training days.
+2. **Deep OFI in the ablation (A19, proposed 2026-12-11, approved 2026-12-12).**
+   - One new experiment, **E8**: selected price, `log1p`, E7's auxiliary columns `+ net_ofi_deep`;
+     reference E7. E0–E7 stay as they are.
+   - The number E8 is reused. The former E8 (`update_count`) and E9 (`book_age_ms`) stay dropped
+     (A16).
+   - Cost: 5 more training runs, about 65 in all.
+   - Alternative: place it right after E6 (`net_ofi`), its closest relative. That changes the
+     references of E7 and is not recommended.
+3. **Feature-report evidence for `net_ofi_deep` (A19, proposed 2026-12-11, approved 2026-12-12).** From train days only,
+   next to the existing per-column rolling σ:
+   - its correlation with `net_ofi`;
+   - the share of its absolute sum that falls in grid intervals with a best-price move, which
+     measures the re-indexing effect of A19.
+
+   Descriptive only; it changes nothing by itself. If re-indexing dominates, a price-anchored
+   variant would be a new decision for the developer.
+   - **Result (run `20261212T120755Z-0554c0`, 452 train days):** correlation with `net_ofi` 0.43
+     (0.42 in the 200 ms regime, 0.46 in the 100 ms regime); intervals with a best-price move are
+     8.1 % of usable intervals and hold 38 % of the absolute `net_ofi_deep` (36 % and 44 % by
+     regime), an upper bound on re-indexing. Per message, the messages that move a best price,
+     the only ones on which re-indexing can occur, carry 36 % of `|OFI_deep|` in both regimes.
+     Re-indexing is a large part of the column but does not dominate it.
+4. **Horizon and threshold after the ablation (developer's note, 2026-12-12).**
+   - The ablation runs with the gate's horizon and threshold (10 minutes, 20 bps; ADR 0003 A6),
+     fixed throughout (B8).
+   - Once it has selected a configuration, the horizon and the threshold may be revisited with that
+     configuration: for example 5 or 15 minutes at 20 bps, or 25–30 bps, each 5 seeds, compared on
+     val. Changing the label changes the task, so such runs are compared with each other on their
+     own labels and with the backtest net of fees, not with the ablation's scores.
+   - Not planned yet; a plan for it is written after the ablation.
 
 ## D. Open values (developer)
 
@@ -348,6 +472,8 @@ features end up in the final model is decided by the experiments in B8.
 - Phase 3 builds the block ids, per-message OFI, the grid cache (A9) and the per-representation
   statistics. OBI and the mid return are computed when samples are read. Implemented on
   2026-12-08 (PR #4); full-period run `20261208T172304Z-d5cf15`.
+- A19 amends the phase-3 `features` stage on the phase-4 branch, before the phase-4 runs, so the
+  cache is rebuilt once (decision 26). Built 2026-12-12, run `20261212T112445Z-dbe5fb`.
 - Phase 6 builds DeepLOB per A15 and adds the auxiliary input path.
 - Phase 7 runs the ablation.
 - The `lob_zscore` and `lob_relative` feature-set names are retired. A configuration is the triple

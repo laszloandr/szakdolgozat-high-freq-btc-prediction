@@ -1,4 +1,4 @@
-"""Per-message order flow imbalance and its sums over grid intervals (ADR 0002 B2–B4).
+"""Per-message order flow imbalance and its sums over grid intervals (ADR 0002 B2–B4, A19).
 
 OFI follows Cont, Kukanov and Stoikov (2014). For consecutive messages `n-1 -> n` of one block:
 
@@ -12,6 +12,10 @@ OFI follows Cont, Kukanov and Stoikov (2014). For consecutive messages `n-1 -> n
 
 It measures changes in displayed liquidity (placements, cancellations and executions together);
 it is not traded flow. Prices are compared as integer ticks, so equality is exact.
+
+Deep OFI (decision 26, ADR 0002 A19) applies the same rules to every stored level except level 0
+and sums them without weights. Levels are ranks, as in Xu, Gould and Howison (2019): when a best
+price moves, every deeper rank shifts, and the price-move rules count the whole rank's size.
 """
 
 import numpy as np
@@ -37,6 +41,21 @@ def ofi(
     e_ask = np.where(pa > pa0, qa0, np.where(pa == pa0, -(qa - qa0), -qa))
     same = (block[1:] == block[:-1]) & (block[1:] >= 0)
     out[1:] = np.where(same, e_bid + e_ask, np.nan)
+    return out
+
+
+def deep_ofi(ticks: np.ndarray, size: np.ndarray, block: np.ndarray) -> np.ndarray:
+    """Sum of the per-level OFI over levels 1 … depth-1 (float64), per message.
+
+    `ticks` and `size` are `[n, 2 * depth]` in cache order (ask_0, bid_0, ask_1, bid_1, …). NaN
+    exactly where `ofi` is NaN: the first message of a block and unusable rows.
+    """
+    depth = ticks.shape[1] // 2
+    if depth < 2 or ticks.shape[1] != 2 * depth or size.shape != ticks.shape:
+        raise ValueError(f"deep OFI needs at least two levels in cache order, got {ticks.shape}")
+    out = np.zeros(len(block))
+    for k in range(1, depth):
+        out += ofi(ticks[:, 2 * k + 1], size[:, 2 * k + 1], ticks[:, 2 * k], size[:, 2 * k], block)
     return out
 
 

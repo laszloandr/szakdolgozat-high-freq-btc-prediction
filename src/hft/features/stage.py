@@ -3,8 +3,8 @@
 Output, under the stage's cache directory:
 
     meta.json                  column names and order, tick, grid, depth, gap threshold, schema
-    date=YYYY-MM-DD/<col>.npy  ts, block, price, size, net_ofi, absolute_ofi_sum, update_count,
-                               book_age_ms (data-contract.md, "Feature cache")
+    date=YYYY-MM-DD/<col>.npy  ts, block, price, size, net_ofi, absolute_ofi_sum, net_ofi_deep,
+                               update_count, book_age_ms (data-contract.md, "Feature cache")
     stats/YYYY-MM-DD.json      moments of every representation over the day's usable points
     diag/YYYY-MM-DD.json       descriptive per-day diagnostics (counts, quantiles)
 
@@ -28,7 +28,7 @@ from hft.features.represent import AUX_COLUMNS
 from hft.runner import Stage, StageContext
 from hft.runner.record import write_json
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # 2: net_ofi_deep (decision 26)
 CACHE_COLUMNS = (
     "ts",
     "block",
@@ -36,11 +36,12 @@ CACHE_COLUMNS = (
     "size",
     "net_ofi",
     "absolute_ofi_sum",
+    "net_ofi_deep",
     "update_count",
     "book_age_ms",
 )
-# bytes per grid point: ts 8, block 4, price 4 per column, size 4 per column, 4 aggregates of 4
-_FIXED_BYTES = 8 + 4 + 4 * 4
+# bytes per grid point: ts 8, block 4, price 4 per column, size 4 per column, 5 aggregates of 4
+_FIXED_BYTES = 8 + 4 + 5 * 4
 
 
 class FeatureError(RuntimeError):
@@ -98,6 +99,7 @@ def _arrays(g: DayGrid) -> dict[str, np.ndarray]:
         "size": g.size,
         "net_ofi": g.net_ofi,
         "absolute_ofi_sum": g.absolute_ofi_sum,
+        "net_ofi_deep": g.net_ofi_deep,
         "update_count": g.update_count,
         "book_age_ms": g.book_age_ms,
     }
@@ -117,6 +119,29 @@ def _quantiles(x: np.ndarray) -> dict[str, float] | None:
     }
 
 
+def deep_ofi_sums(g: DayGrid) -> dict[str, float]:
+    """Sums over the usable points for ADR 0002 C3: the moments of `net_ofi` (x) and
+    `net_ofi_deep` (y) for their correlation, and how much of `|net_ofi_deep|` falls in intervals
+    in which a best price moved. Pooled over days by the feature report."""
+    usable = g.block >= 0
+    x = g.net_ofi[usable].astype(np.float64)
+    y = g.net_ofi_deep[usable].astype(np.float64)
+    moved = g.top_moves[usable] > 0
+    return {
+        "n": float(usable.sum()),
+        "sx": float(x.sum()),
+        "sy": float(y.sum()),
+        "sxx": float((x * x).sum()),
+        "syy": float((y * y).sum()),
+        "sxy": float((x * y).sum()),
+        "abs_y": float(np.abs(y).sum()),
+        "abs_y_moved": float(np.abs(y[moved]).sum()),
+        "moved": float(moved.sum()),
+        "abs_msg": g.deep_abs_msg,
+        "abs_msg_moved": g.deep_abs_msg_moved,
+    }
+
+
 def diagnostics(g: DayGrid) -> dict[str, Any]:
     usable = g.block >= 0
     span_s = (g.ts_ns[-1] - g.ts_ns[0]) / 1e9 if len(g.ts_ns) > 1 else 0.0
@@ -132,6 +157,8 @@ def diagnostics(g: DayGrid) -> dict[str, Any]:
         "book_age_ms": _quantiles(g.book_age_ms[usable].astype(float)),
         "net_ofi": _quantiles(g.net_ofi[usable].astype(float)),
         "absolute_ofi_sum": _quantiles(g.absolute_ofi_sum[usable].astype(float)),
+        "net_ofi_deep": _quantiles(g.net_ofi_deep[usable].astype(float)),
+        "deep_ofi_sums": deep_ofi_sums(g),
     }
 
 

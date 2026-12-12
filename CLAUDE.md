@@ -28,7 +28,7 @@ This project follows the lightweight data science framework in `.claude/` (see `
 |---|---|---|
 | Ingestion | built (phase 2) | `hft ingest`: Bybit archive, per day download → convert → verify → cleanup; full period ingested 2026-12-06 (583 days, ADR 0001) |
 | Quality validation | built (phases 2–3) | per-day integrity checks (warn/fail) and sequence validity in the ingest; block ids from gaps, `segment` and `valid` (`hft.data.gaps`) |
-| Transformation | features built (phase 3), labels planned (phase 4) | `features` stage: 200 ms as-of grid cache, per-message OFI and interval aggregates, per-day statistics for every representation; `feature_report` stage: regime and σ evidence from train days; representations and the z-score are applied when samples are read (phase 5); labels from raw mid (ADR 0002) |
+| Transformation | features built (phase 3), labels built (phase 4) | `features` stage: 200 ms as-of grid cache, per-message OFI and interval aggregates, per-day statistics for every representation; `feature_report` stage: regime and σ evidence from train days; representations and the z-score are applied when samples are read (phase 5); `label_report` stage: horizon and threshold evidence from train days; `labels` stage: labels from raw mid in integer half-ticks, 10 minutes and 20 bps (ADR 0003 A6) |
 | Algorithm execution | planned (phases 6–7) | `Forecaster` interface, baselines, DeepLOB |
 | Evaluation | planned (phases 7–8) | metrics per day; cost-aware backtest |
 | Analysis and visualisation | planned (phase 9) | reports built from run artifacts |
@@ -53,7 +53,8 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 
 ## Commands
 
-`hft run` runs `features → feature_report`; later phases append their stages (`src/hft/pipeline.py`).
+`hft run` runs `features → feature_report → label_report → labels`; later phases append their stages
+(`src/hft/pipeline.py`).
 
 | Task | Command |
 |---|---|
@@ -77,7 +78,7 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 | Configuration | `configs/` (`smoke.yaml`: synthetic days written by `scripts/smoke`, `data_root: .smoke`) |
 | Input data (immutable) | `<data_root>/lob/bybit-spot-BTCUSDT/` (`~/hft-data`), outside the repo and outside cloud-synced folders |
 | Raw archive files (transient) | `ingest.raw_dir` (`~/data/lob-raw`); deleted once their day is verified |
-| Stored intermediate results | `<data_root>/cache/<stage>/<key>/` (for example the feature cache, about 47 GB for the full period) |
+| Stored intermediate results | `<data_root>/cache/<stage>/<key>/` (for example the feature cache, about 48 GB for the full period) |
 | Runs | `<data_root>/runs/<run_id>/` |
 | Notebooks | viewers over finished runs only, committed without outputs |
 | Old reference code and artifacts | `legacy/` (artifacts there are local only and ignored by git) |
@@ -119,7 +120,8 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 - `docs/project/data-contract.md`, `docs/project/data-download.md`: storage, schema, loader, ingest
 - `docs/project/bybit-format-notes.md`: the observed format of the Bybit archive
 - `docs/project/adr/`: architecture decision records (0001: Bybit source and per-message store;
-  0002: time grid, normalisation, input representations and the ablation framework)
+  0002: time grid, normalisation, input representations and the ablation framework;
+  0003: labels, decision points and the threshold evidence)
 - `docs/project/evaluation-protocol.md`: splits, labels, metrics, baselines, backtest rules
 - `docs/project/file-map.md`: which original file becomes which module
 - `docs/project/modelling-logic.md`: the whole target flow from order book to result, step by step
@@ -129,7 +131,7 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 ## Decisions that belong to the developer
 
 All decisions are listed in `docs/project/implementation-plan.md` §6; those behind the features and
-the experiments are also in ADR 0002.
+the experiments are also in ADR 0002, those behind the labels in ADR 0003.
 
 Decided so far:
 - on 2026-12-05: data range, data root, clock and ingest gap threshold;
@@ -144,15 +146,27 @@ Decided so far:
     at half the train-minimum rolling σ (ADR 0002 A16–A18);
   - windows inside one UTC day (6), the ablation protocol with directional F1 and 5 seeds (24), and
     the paper's DeepLOB with its temporal 4×1 convolutions, 16 filters and three-branch
-    Inception (25, 25a) (ADR 0002 A13–A15).
+    Inception (25, 25a) (ADR 0002 A13–A15);
+  - horizon candidates 5 s – 15 min (18), evidence cost levels 2/5/10/20 bps, a fixed threshold in
+    bps, and decision-point sampling with a per-epoch offset in training and every point in
+    evaluation (19) (ADR 0003 A1–A4);
+- on 2026-12-11: one scalar deep OFI auxiliary column, `net_ofi_deep` (CKS OFI over levels 1–9,
+  summed; 26, ADR 0002 A19);
+- on 2026-12-12: the σ floor of `net_ofi_deep`, 0.179 BTC (A18 rule); its ablation experiment E8
+  and the feature-report evidence (ADR 0002 C2, C3); the label stages, storage and candidate
+  thresholds (ADR 0003 C1–C7); the trading fee: Bybit spot taker, 0.1 % per side, 20 bps a round
+  trip (11, ADR 0003 A5); a 5-minute window as the candidate, set from the phase-6 timing (20,
+  ADR 0002 A20); at the phase-4 gate, horizon 10 minutes and threshold 20 bps, the round-trip fee (ADR 0003 A6);
+  they may be revisited only after the ablation (ADR 0002 C4); every evaluated model reports the
+  calibration of its probabilities (27, ADR 0002 A21).
 
 Still open:
-- horizon and threshold, from the phase-4 evidence;
-- horizon candidates, decision-point sampling, window length and multi-scale input (18–20);
+- the window of the ablation, `W` = 100 or 1500 (5 min), from the phase-6 timing; multi-scale input
+  and a coarser grid are dropped (20, ADR 0002 A20);
 - margin, confidence level and block length of the ablation's retention rule (24): deferred; the
   plan for E0 must ask for them before any ablation run;
 - LSTM dropout, batch size;
-- fee, latency and sizing;
+- latency and sizing (the fee is decided);
 - MLflow;
 - a trades source for traded volume.
 

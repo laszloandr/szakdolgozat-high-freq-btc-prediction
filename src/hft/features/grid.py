@@ -19,7 +19,7 @@ import numpy as np
 import polars as pl
 
 from hft.data.gaps import UNUSABLE, block_ids
-from hft.features.events import interval_sums, ofi
+from hft.features.events import deep_ofi, interval_sums, ofi
 
 LEVEL_SIDES = ("ask", "bid")
 
@@ -47,14 +47,20 @@ class DayGrid:
     size: np.ndarray  # float32 [n, 2*depth], columns `size_names`
     net_ofi: np.ndarray  # float32
     absolute_ofi_sum: np.ndarray  # float32
+    net_ofi_deep: np.ndarray  # float32, levels 1 … depth-1 (decision 26)
     update_count: np.ndarray  # int32, every message in the interval
     book_age_ms: np.ndarray  # int32
     top10_changes: np.ndarray  # int32, diagnostic only: messages that changed the stored levels
+    top_moves: np.ndarray  # int32, diagnostic only: messages that moved a best price (ADR 0002 C3)
     scale: int
     price_names: list[str] = field(default_factory=list)
     size_names: list[str] = field(default_factory=list)
     rows: int = 0
     gaps: int = 0
+    # diagnostic only (ADR 0002 C3): sum of |OFI_deep| over the messages of usable intervals, and
+    # over those of them that moved a best price (where re-indexing can occur)
+    deep_abs_msg: float = 0.0
+    deep_abs_msg_moved: float = 0.0
 
     def mid(self) -> np.ndarray:
         """Raw Float64 mid of the as-of row: `(bid_0_price + ask_0_price) / 2` as stored."""
@@ -91,8 +97,11 @@ def build_day(
 
     block = block_ids(ts, segment, valid, gap_max_ms)
     v = ofi(ticks[:, 1], size[:, 1], ticks[:, 0], size[:, 0], block)
+    v_deep = deep_ofi(ticks, size, block)
     changed = np.zeros(len(ts), bool)
     changed[1:] = (ticks[1:] != ticks[:-1]).any(axis=1) | (size[1:] != size[:-1]).any(axis=1)
+    moved = np.zeros(len(ts), bool)
+    moved[1:] = (ticks[1:, :2] != ticks[:-1, :2]).any(axis=1)
 
     midnight = _midnight_ms(day)
     n0 = -(-(int(ts[0]) - midnight) // grid_ms)
@@ -115,7 +124,10 @@ def build_day(
     if (usable & (undefined[hi] - undefined[lo] > 0)).any():
         raise RuntimeError(f"{day}: a usable interval holds a message without OFI")
     net, absolute = interval_sums(v, lo, hi)
+    net_deep, abs_deep = interval_sums(v_deep, lo, hi)  # NaN exactly where v is NaN
+    _, abs_deep_moved = interval_sums(np.where(moved, v_deep, 0.0), lo, hi)
     top = np.concatenate(([0], np.cumsum(changed)))
+    moves = np.concatenate(([0], np.cumsum(moved)))
 
     return DayGrid(
         ts_ns=g * 1_000_000,
@@ -124,12 +136,16 @@ def build_day(
         size=size[idx].astype(np.float32),
         net_ofi=np.where(usable, net, np.nan).astype(np.float32),
         absolute_ofi_sum=np.where(usable, absolute, np.nan).astype(np.float32),
+        net_ofi_deep=np.where(usable, net_deep, np.nan).astype(np.float32),
         update_count=np.where(usable, hi - lo, -1).astype(np.int32),
         book_age_ms=np.where(usable, g - ts[idx], -1).astype(np.int32),
         top10_changes=np.where(usable, top[hi] - top[lo], -1).astype(np.int32),
+        top_moves=np.where(usable, moves[hi] - moves[lo], -1).astype(np.int32),
         scale=scale,
         price_names=price_names,
         size_names=size_names,
         rows=len(ts),
         gaps=int((np.diff(ts) > gap_max_ms).sum()),
+        deep_abs_msg=float(abs_deep[usable].sum()),
+        deep_abs_msg_moved=float(abs_deep_moved[usable].sum()),
     )

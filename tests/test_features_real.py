@@ -51,6 +51,7 @@ def test_real_day(features, day):
     assert usable.mean() > 0.95
     assert (np.diff(g.ts_ns) == f.grid_ms * 1_000_000).all()
     assert (g.update_count[usable] >= 0).all() and np.isfinite(g.net_ofi[usable]).all()
+    assert np.isfinite(g.net_ofi_deep[usable]).all() and np.isnan(g.net_ofi_deep[~usable]).all()
     raw = df.select(((pl.col("bid_0_price") + pl.col("ask_0_price")) / 2).alias("m"))["m"]
     as_of = np.searchsorted(ts, g.ts_ns // 1_000_000, side="right") - 1
     assert np.array_equal(g.mid(), raw.to_numpy()[as_of])  # the raw mid of the as-of row, exactly

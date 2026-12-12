@@ -123,6 +123,7 @@ def test_day_stats_pool_per_kind_over_usable_points_only():
         "block": np.array([-1, 0, 0, -1], np.int32),
         "net_ofi": np.array([np.nan, 0.0, 1.0, np.nan], np.float32),
         "absolute_ofi_sum": np.array([np.nan, 0.0, 1.0, np.nan], np.float32),
+        "net_ofi_deep": np.array([np.nan, 0.0, 2.0, np.nan], np.float32),
         "update_count": np.array([-1, 0, 1, -1], np.int32),
         "book_age_ms": np.array([-1, 10, 20, -1], np.int32),
     }
@@ -134,6 +135,7 @@ def test_day_stats_pool_per_kind_over_usable_points_only():
     assert s["size:raw"].mean == pytest.approx(2.5)
     assert s["price:ticks"].mean == pytest.approx(0.0)
     assert s["aux:update_count"].count == 2 and s["aux:update_count"].mean == 0.5
+    assert s["aux:net_ofi_deep"].count == 2 and s["aux:net_ofi_deep"].mean == 1.0
 
 
 def test_day_stats_never_include_nan():
@@ -143,6 +145,7 @@ def test_day_stats_never_include_nan():
         "block": np.array([-1, 0, 0], np.int32),
         "net_ofi": np.array([np.nan, np.nan, 1.0], np.float32),
         "absolute_ofi_sum": np.array([np.nan, 0.0, 1.0], np.float32),
+        "net_ofi_deep": np.array([np.nan, 0.0, 1.0], np.float32),
         "update_count": np.array([-1, 0, 1], np.int32),
         "book_age_ms": np.array([-1, 0, 1], np.int32),
     }

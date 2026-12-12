@@ -53,3 +53,15 @@ splits:                         # decision 2026-12-08 (ADR 0002 A12)
 
 feature_report:
   regime_switch: 2026-03-19     # first day of Bybit's 100 ms publication (ADR 0001)
+
+label_evidence:                 # phase 4; train days only (ADR 0003)
+  horizons_s: [5, 10, 30, 60, 120, 300, 600, 900]   # decision 18 (2026-12-08, ADR 0003 A1)
+  thresholds_bps: [0, 0.25, 0.5, 1, 2, 3, 5, 10, 20] # candidates (2026-12-12, ADR 0003 C3)
+  cost_levels_bps: [2, 5, 10, 20]                    # round-trip reference lines (ADR 0003 A2)
+
+labels:                         # phase-4 gate, 2026-12-12 (ADR 0003 A6), from the label_report
+  horizon_s: 600                # 10 minutes = 3,000 grid steps
+  threshold_bps: 20             # = the 20 bps round-trip spot fee; train: 8.5 % DOWN / 83.1 % FLAT /
+                                # 8.4 % UP. Revisit only after the ablation (ADR 0002 C4)
+  # legacy α = 0.002 (refactor rule 5) was only ever applied to z-scores (D5); as a raw return it
+  # is also 20 bps, but the value here comes from the fee and the evidence, not from it
