@@ -27,9 +27,8 @@ Status:
   - validity review done 2026-12-12: no critical findings; its two warnings (run on a dirty tree,
     test-split class counts in the label meta) and two suggestions (per-message re-indexing share,
     alignment fields in the label meta) are fixed;
-  - open: the gate (the developer sets `labels.horizon_s` and `labels.threshold_bps`). The evidence
-    counts every valid label; evaluation also needs a valid window, which drops about 100 points per
-    block, a negligible change to the class shares.
+  - gate passed 2026-12-12: horizon 600 s, threshold 10 bps (ADR 0003 A6); `hft run` runs
+    `features → feature_report → label_report → labels`.
 - Decision 26 (2026-12-11): a scalar deep OFI column, `net_ofi_deep` (ADR 0002 A19). It amends the
   phase-3 `features` stage on the phase-4 branch (Phase 3, "Amendment"). Built 2026-12-12; σ floor
   0.179 BTC; ablation experiment E8 (C2) and the feature-report evidence (C3) approved 2026-12-12.
@@ -553,7 +552,8 @@ this phase reuses it.
 | Stage | `labels`, with a cache separate from features |
 | `datasets/splits.py` (minimal) | Built in phase 3; reused here for the train-only evidence |
 
-**Gate.**
+**Gate.** **Passed 2026-12-12 (ADR 0003 A6): horizon 600 s, threshold 10 bps; the `labels` stage
+joined the pipeline.**
 - The user reviews the evidence and sets `labels.threshold` and `labels.horizon`.
 - No result-producing training starts before this.
 - The old α = 0.002 moves to config unchanged (rule 5), with a comment that it was only ever applied
@@ -778,7 +778,7 @@ Recommendations are marked. Values are never chosen in code (`.claude/rules/conf
 | 4 | Forensic check of the old trading result | A permutation test on the existing March predictions file, outside the refactor, to quantify N1 for the thesis text. Cheap if the file is available locally; needs the user's data. **Optional; the user decides whether the thesis needs it.** |
 | 5 | MLflow | **Defer (recommended);** `hft runs diff` covers comparison. Or adopt it in P7 as an addition to the run record. |
 | 6 | Windows inside one UTC day | **Decided 2026-12-08: yes.** The loss is (window + horizon) / 1 day: about 0.09 % for 20 s + 60 s, about 1 % for 20 s + 15 min. Midnight is not continuous anyway (a hole of up to 3 s, `segment` restarts), one day's statistics apply to a whole sample, and splits are whole days. |
-| 7 | Data and label values | **Decided 2026-12-05:** Python 3.14; data root `~/hft-data`; data range 2025-05-01 → 2026-12-04 (Bybit spot); clock `ts`; ingest gap threshold 2 s; 10 levels stored. **Decided 2026-12-06:** warm-up `k` = 5 days; depth used by the model 10; gap threshold for windows and horizons 2 s; window `W` = 100 grid steps (20 s on the 200 ms grid); training stride 5 (1 s); the horizon is set at the P4 gate from the evidence. Evidence (sample days and all 583 days): steps over 2 s are 218 on 90 days (0.24 h in total), steps over 1 s are 41,269 on 371 days and are quiet, unchanged books rather than outages, so 1 s would discard valid data. Still open: horizon; threshold. **Split design (developer, 2026-12-07):** train contains both publication regimes (200 ms before 2026-03-19, 100 ms from then on); val and test lie in the 100 ms regime, the conditions the result is claimed for. **Decided 2026-12-08:** warm-up 2025-05-01 – 05-05; train 2025-05-06 – 2026-07-31 (452 days, 135 of them in the 100 ms regime); embargo 2026-08-01; val 2026-08-02 – 09-30 (60 days); embargo 2026-10-01; test 2026-10-02 – 12-04 (64 days). Nothing from 2026-08-01 on is used for training. |
+| 7 | Data and label values | **Decided 2026-12-05:** Python 3.14; data root `~/hft-data`; data range 2025-05-01 → 2026-12-04 (Bybit spot); clock `ts`; ingest gap threshold 2 s; 10 levels stored. **Decided 2026-12-06:** warm-up `k` = 5 days; depth used by the model 10; gap threshold for windows and horizons 2 s; window `W` = 100 grid steps (20 s on the 200 ms grid); training stride 5 (1 s); the horizon is set at the P4 gate from the evidence. Evidence (sample days and all 583 days): steps over 2 s are 218 on 90 days (0.24 h in total), steps over 1 s are 41,269 on 371 days and are quiet, unchanged books rather than outages, so 1 s would discard valid data. Horizon 600 s and threshold 10 bps set at the P4 gate on 2026-12-12 (ADR 0003 A6). **Split design (developer, 2026-12-07):** train contains both publication regimes (200 ms before 2026-03-19, 100 ms from then on); val and test lie in the 100 ms regime, the conditions the result is claimed for. **Decided 2026-12-08:** warm-up 2025-05-01 – 05-05; train 2025-05-06 – 2026-07-31 (452 days, 135 of them in the 100 ms regime); embargo 2026-08-01; val 2026-08-02 – 09-30 (60 days); embargo 2026-10-01; test 2026-10-02 – 12-04 (64 days). Nothing from 2026-08-01 on is used for training. |
 | 8 | DeepLOB input layout (N13) | **Decided 2026-12-06: per level `[ask_p, ask_s, bid_p, bid_s]`**, as the 1×2 stride-2 convolutions assume: the first pairs price with size, the second ask with bid at the same level. The rejected all-bids-then-all-asks block paired adjacent same-side levels in the second convolution. |
 | 9 | LSTM dropout | None (the current effective behaviour), or real dropout on the LSTM output with a value from config. |
 | 10 | Batch size | **Batch 1,024, mean loss, no accumulation, lr 1e-3 (recommended).** This is what effectively ran: AdamW's update barely changes when the loss is summed rather than averaged. Or another value, chosen by the user. |

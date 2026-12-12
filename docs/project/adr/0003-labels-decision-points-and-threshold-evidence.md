@@ -1,7 +1,7 @@
 # ADR 0003: Labels, decision points and the threshold evidence
 
 - **Status:** accepted except the open values in section D; 2026-12-08, section C on 2026-12-12.
-  - Section A: decided by the developer on 2026-12-08; item 5 on 2026-12-12.
+  - Section A: decided by the developer on 2026-12-08; items 5 and 6 on 2026-12-12.
   - Section B: rules fixed earlier elsewhere, restated here because phase 4 implements them.
   - Section C: proposals, approved by the developer on 2026-12-12 (C1–C7, the recommended options).
   - Section D: open values, set at the phase-4 gate or later.
@@ -155,6 +155,25 @@ phase-4 evidence and sets no value.
      price and funding payments.
    - Still open in decision 11: latency, position sizing and streak length.
 
+6. **Horizon and threshold (phase-4 gate, 2026-12-12): 10 minutes and 10 bps.**
+   - `labels.horizon_s` = 600 (3,000 grid steps), `labels.threshold_bps` = 10.
+   - Evidence, `label_report` of run `20261212T120755Z-0554c0` (452 train days):
+     - pooled classes 20.5 % DOWN, 59.2 % FLAT, 20.3 % UP; in the 100 ms regime 20.1 / 60.3 / 19.6 %;
+     - the daily FLAT share spans 14–97 % (q05–q95: 35–88 %), so the fixed threshold gives a
+       day-dependent class balance; A4's later, volatility-scaled option stays open;
+     - 40.8 % of |r| exceed 10 bps and 16.9 % exceed the 20 bps round-trip fee (A5);
+     - 99.1 % of usable grid points have a label at this horizon.
+   - Why (developer): a horizon long enough for the price to clear the spot fee on a sizeable share
+     of moves, with a threshold that keeps UP and DOWN at about a fifth each.
+   - Consequences:
+     - an UP label means a move above 10 bps, which is below the 20 bps round-trip fee: a correct
+       UP prediction is not by itself a profitable trade. The backtest (phase 8), net of fees,
+       judges tradability;
+     - FLAT is the majority class, so the `majority` baseline scores 59 % accuracy; the selection
+       metric, directional F1, ignores FLAT's share;
+     - the horizon is fixed for the whole ablation (ADR 0002 B8);
+     - with a 5-minute window (ADR 0002 A20) a sample spans 15 minutes of one block and one day.
+
 ## B. Rules fixed earlier, implemented in phase 4
 
 1. **Label definition** (`evaluation-protocol.md`, D2):
@@ -234,8 +253,6 @@ phase-4 evidence and sets no value.
 
 | # | Value | When |
 |---|---|---|
-| — | `labels.horizon_s` (one primary horizon) | phase-4 gate, from the `label_report` evidence |
-| — | `labels.threshold_bps` | phase-4 gate, from the same evidence |
 | — | volatility-scaled threshold | only if the per-day spread of the class balance calls for it (A4) |
 | 11 | latency, sizing, streak length (fee decided, A5) | phase 8 |
 | 24 | margin, confidence level and block length of the retention rule | asked in the E0 plan (phase 7) |

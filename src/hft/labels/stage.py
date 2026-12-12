@@ -9,9 +9,8 @@ Labels are built for every day of the feature cache, val and test included: a de
 function of the raw mid with values set from train, not a fit (C2). Reading val or test labels for a
 modelling decision stays forbidden; the phase-5 dataset guards the test split, and `meta.json`
 holds no class counts for test days (D4). Per day it records the number of points and the first
-`ts`, so that phase 5 can check the alignment with the feature cache (D14). The stage joins
-`hft.pipeline.STAGES` at the phase-4 gate, once `labels.horizon_s` and `labels.threshold_bps` are
-set (C1).
+`ts`, so that phase 5 can check the alignment with the feature cache (D14). The stage joined
+`hft.pipeline.STAGES` at the phase-4 gate (ADR 0003 A6).
 """
 
 from collections.abc import Mapping
