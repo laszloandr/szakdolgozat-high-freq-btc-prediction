@@ -1,16 +1,16 @@
 # ADR 0002: Time grid, causal normalisation, input representations and the ablation framework
 
-- **Status:** partly accepted, 2026-12-08.
+- **Status:** partly accepted; first 2026-12-08, last change 2026-12-12.
   - Section A: decided by the developer: items 1–5 on 2026-12-06, item 6 on 2026-12-07, items 7–18
     on 2026-12-08, item 19 on 2026-12-11 (its σ floor on 2026-12-12), items 20 and 21 on 2026-12-12.
   - Section B: the developer's requirements of 2026-12-07.
-  - Section C: proposals and experiments; C2 and C3 approved by the developer on 2026-12-12, C1
-    still needs approval.
+  - Section C: proposals and notes; C2 and C3 approved by the developer on 2026-12-12, C4 is the
+    developer's note of 2026-12-12, C1 (R1) still needs approval.
   - Section D: open values.
 - **Deciders:** the developer (decisions, values and requirements), Claude (evidence, wording and
   proposals).
 - **Related:**
-  - `implementation-plan.md` §4 (phases 3–7) and §6 (decisions 6–8, 13–25);
+  - `implementation-plan.md` §4 (phases 3–7) and §6 (decisions 6–8, 13–27);
   - `modelling-logic.md`, `data-contract.md`, `evaluation-protocol.md`;
   - ADR 0001;
   - known defects D1, D3, D15, D18.
@@ -34,7 +34,7 @@ so.
 
 | Quantity | Value |
 |---|---|
-| Rows per second | about 5 before 2026-03-19, 9.3–9.85 after; 400,552–431,951 rows a day before the switch, 533,265–860,967 after |
+| Rows per second | about 5 before 2026-03-19, about 9 after (6.2–10.0 per day); 400,552–431,951 rows a day before the switch, 533,265–860,967 after |
 | Share of 200 ms intervals with a row | 87.5–99.9 % (sample days) |
 | Steps between rows over 2 s | 218, on 90 days (0.24 h in total) |
 | Steps between rows over 1 s | 41,269, on 371 days |
@@ -44,7 +44,7 @@ so.
 | Spread | almost always one tick, about 0.01 bps |
 | Level sizes | level-0 median about 1.2 BTC, level-9 median about 0.013 BTC, long tail (sample days) |
 
-## A. Decided on 2026-12-06 (developer)
+## A. Decided by the developer (2026-12-06 – 2026-12-12; dates per item and in the status)
 
 1. **Time base (decision 13).** One fixed 200 ms grid for every day:
    - grid points at `midnight + n × 200 ms`;
@@ -61,10 +61,11 @@ so.
    - normalisation look-back `k = 5` days;
    - depth 10 levels per side;
    - gap threshold 2 s for windows and horizons;
-   - window `W = 100` grid steps (20 s);
+   - window `W = 100` grid steps (20 s); A20 (2026-12-12) makes `W` a config value with `W` = 1500
+     (5 min) as the candidate, set after the phase-6 timing;
    - training stride 5 (1 s).
 
-   The horizon and the threshold are set at the phase-4 gate.
+   The horizon and the threshold were set at the phase-4 gate: 600 s and 20 bps (ADR 0003 A6).
 3. **Level layout (decision 8).** Per level `[ask_p, ask_s, bid_p, bid_s]`, levels 0…9: 40 columns in
    that order. DeepLOB's 1×2 stride-2 convolutions assume this layout: the first pairs price with
    size, the second pairs ask with bid at the same level.
@@ -96,7 +97,8 @@ so.
    - Auxiliary columns can legitimately be (nearly) constant. Each enabled one is scaled by
      `max(std, sigma_floor[col])`, with a floor in its own unit, and config validation requires a
      floor for every enabled column.
-   - A day on which a floor binds is recorded in its statistics and in the stage report.
+   - The floors are applied when samples are read (phase 5, `hft.features.normalize.zscore`); each
+     day on which a floor binds is recorded in that run's record.
    - The floor values are the developer's. They are set from the phase-3 report on **train days
      only**: per column, the distribution of the 5-day rolling σ (the σ the floor is compared with),
      next to the single-day σ.
@@ -112,6 +114,8 @@ so.
      - `net_ofi`, `absolute_ofi_sum` (float32);
      - `update_count`, `book_age_ms` (int32).
    - About 188 bytes per point, 81 MB a day, 47 GB for the period.
+   - **Amended by A19 (2026-12-12):** plus `net_ofi_deep` (float32): 47 columns, cache schema
+     version 2, about 192 bytes per point, about 83 MB a day, about 48 GB (45 GiB) for the period.
    - **Not stored, computed when read:** mid (from the level-0 ticks), `mid_return`, `obi_l1`,
      `obi_l10`, and every price and volume representation. One source of truth, nothing to keep in
      sync.
@@ -164,14 +168,16 @@ so.
       days) whose lower bound is above a margin. For each configuration and day, the metric is first
       averaged over the seeds.
     - **Seeds:** 5 per configuration, a fixed list in config. The seed-to-seed spread is reported.
-    - **Primary horizon:** one, set by the developer at the phase-4 gate from train evidence.
+    - **Primary horizon:** one, set by the developer at the phase-4 gate from train evidence:
+      600 s, with threshold 20 bps (ADR 0003 A6).
     - **"Selected representation" for E4+:** the best of E0–E3 by the selection metric. Optional E3b
       (`raw` + `mid_return`) if `raw` wins E0–E2.
     - **Still open (values):** the margin, the confidence level and the bootstrap block length.
       Deferred by the developer: the plan for E0 asks for them before any ablation run.
     - **Budget:** 5 seeds × up to 10 experiments, plus removal checks and the R1 arms, is roughly
-      70 training runs; with E8 and E9 dropped (A16) about 60. The time per run is measured in
-      phase 7 before the sequence starts. The developer starts the long runs.
+      70 training runs; with E8 and E9 dropped (A16) about 60; with the new E8 (`net_ofi_deep`, C2,
+      approved 2026-12-12) about 65. The time per run is measured in phase 6, before E0 (the
+      window timing of A20). The developer starts the long runs.
 15. **Reference architecture (decision 25, 2026-12-08): the paper's temporal 4×1 convolutions are
     restored.** The developer decided this after the check below, before E0, and it stays fixed
     through the ablation.
@@ -199,8 +205,8 @@ so.
       (96 channels) instead of the code's four-branch 32-channel module. The code's Inception ratios
       are dropped rather than moved to config (an exception to refactor rule 5, decided by the
       developer).
-    - Training settings are not part of this decision. They stay as in decisions 9 and 10 and are
-      held fixed across the ablation. The paper's values are recorded here for reference only.
+    - Training settings are not part of this decision. They follow decisions 9 and 10, still open
+      and set before E0, and are held fixed across the ablation. The paper's values are recorded here for reference only.
 
 16. **`update_count` and `book_age_ms` are diagnostics, not model inputs (2026-12-08).** They stay in
     the cache and the feature report for data exploration (publication density, staleness).
@@ -211,7 +217,8 @@ so.
       - both encode the publication regime: on the switch day the normalised `update_count` shifts
         by +7.4σ, decaying to 0 over five days.
     - The model's auxiliary columns are therefore `mid_return`, `obi_l1`, `obi_l10`, `net_ofi` and
-      `absolute_ofi_sum` (K ≤ 5). Experiments E8 and E9 are dropped; the ablation ends at E7.
+      `absolute_ofi_sum` (K ≤ 5). The former E8 and E9 are dropped. Extended by A19 (2026-12-11):
+      plus `net_ofi_deep`, K ≤ 6; the ablation ends at the new E8 (C2).
     - This narrows B4 and B7: the two columns are still computed, but never as model inputs.
 17. **Decision 21, regime handling (2026-12-08): no special handling.**
     - The switch is a Bybit service restart at 2026-03-19 06:59:30.958 UTC: a 6 s gap and a new
@@ -225,10 +232,17 @@ so.
     - So the days 2026-03-19 … 03-23 are not made warm-up again, and nothing is rescaled. The
       developer first chose both on 2026-12-08, then withdrew them once `update_count` and
       `book_age_ms` were removed from the model inputs (A16).
+    - This check predates `net_ofi_deep` (A19). The same check for it (2026-12-12, train days, per-day
+      statistics of the feature cache `c47f27…`): on 2026-03-17 … 03-23 its normalised mean shift is
+      within ±0.01σ (ordinary train days q01–q99: −0.01 … +0.02σ) and its σ ratio is 0.59–1.76
+      (ordinary days 0.36–2.29). No shift beyond ordinary day-to-day variation, so A17's conclusion
+      holds for it too. The same computation reproduces the values above for `net_ofi` and
+      `absolute_ofi_sum`.
 18. **σ floor values (decision 15, 2026-12-08): half the train minimum.**
     - For each model auxiliary column, the floor is **0.5 ×** the smallest 5-day rolling σ of that
       column on train days.
-    - It is computed once from the feature report and written into config as a number per column.
+    - It is computed once from the feature report and written into config as a number per column
+      in phase 5.
     - It is applied as `max(σ, floor)`, not added, so it never binds on train. On val and test it
       binds only when the rolling σ falls below half the smallest train value. Even then the
       denominator stays at least half the train minimum, so a z-score is at most twice what the train
@@ -265,7 +279,7 @@ so.
     - **Normalisation.** Like every auxiliary column: its own causal z-score pair from D−5 … D−1
       (A6), with a σ floor by the A18 rule (0.5 × the smallest 5-day rolling σ on train).
       **Decided 2026-12-12: 0.179 BTC.** From run `20261212T112445Z-dbe5fb` (train days only,
-      452 days): the smallest 5-day rolling σ is 0.357 BTC (2026-01-20); median 0.645, q05 0.481.
+      452 days), reproduced by run `20261212T120755Z-0554c0`: the smallest 5-day rolling σ is 0.357 BTC (2026-01-20); median 0.645, q05 0.481.
     - **Model inputs.** `MODEL_AUX` gains `net_ofi_deep`: K ≤ 6. It enters the ablation as one
       experiment (C2, approved 2026-12-12).
     - **Known properties of the rank-based definition** (as in Xu, Gould and Howison, 2019):
@@ -290,7 +304,8 @@ so.
       price goes. Of the ways to show the model more history (a longer window on the 200 ms grid, a
       coarser grid, a coarse second branch, summary columns), the developer keeps only the first.
     - **Plan.**
-      - The window length `W` becomes a config value in phase 5; the dataset already requires the
+      - The window length `W` becomes a config value in phase 5; the dataset design
+        (`data-contract.md`) already requires the
         whole window `j − W + 1 … j` inside one block and one UTC day.
       - In phase 6, before E0, the training time is measured with `W` = 100 (20 s) and `W` = 1500
         (5 min) on the same days, device and batch size.
@@ -385,16 +400,17 @@ features end up in the final model is decided by the experiments in B8.
 
    Each is followed by the same causal z-score.
 7. **DeepLOB is preserved.**
-   - The level input stays `100 × 40` in the decision-8 layout. Only the meaning of the price and size
-     columns changes.
-   - Auxiliary features (mid return, OBI L1 and L10, net OFI, absolute OFI, update count and,
-     if justified, book age) are a separate `100 × K` input. It bypasses the level convolutions and is
+   - The level input stays `W × 40` (`W` = 100 in the paper; A20) in the decision-8 layout. Only the
+     meaning of the price and size columns changes.
+   - Auxiliary features (`mid_return`, `obi_l1`, `obi_l10`, `net_ofi`, `absolute_ofi_sum`,
+     `net_ofi_deep`; A16, A19) are a separate `W × K` input. It bypasses the level convolutions and is
      concatenated per time step with the Inception output, before the LSTM.
    - With `K = 0` the network is the original. Otherwise only the LSTM input width changes, by `K`
      inputs, that is `4 × hidden × K` weights.
    - One implementation, configured; no per-experiment copies.
-8. **Controlled ablation.** The experiments are E0–E7 (E8 and E9 dropped, A16) (`evaluation-protocol.md`). Each is compared
-   with its immediate reference, and a feature is kept only if val justifies it.
+8. **Controlled ablation.** The experiments are E0–E8 (the former E8 and E9 dropped, A16; E8 reused
+   for `net_ofi_deep`, C2) (`evaluation-protocol.md`). Each is compared with its immediate
+   reference, and a feature is kept only if val justifies it.
 
    Held identical between experiments:
    - architecture;
@@ -414,13 +430,14 @@ features end up in the final model is decided by the experiments in B8.
    - `book_age_ms` is a diagnostic first; on 2026-12-08 both it and `update_count` became
      diagnostics only (A16).
 10. **Everything is configurable.** Each representation and auxiliary feature is selected in the
-    `features` config. The column order is a fixed schema written to `meta.json`. Every experiment
+    model's data config (phase 5). It is not in the `features` section, whose values key the shared
+    cache (A9). The column order is a fixed schema written to `meta.json`. Every experiment
     records its full feature config.
 11. **Split design.** The split dates are chosen so that train contains both regimes, and val and test
     lie in the 100 ms regime, preferably. The dates themselves are the developer's values (set in A12).
     Decision 21 was decided after the split dates (A17).
 
-## C. Proposed: needs the developer's approval
+## C. Proposals and notes (C2–C3 approved 2026-12-12; C4 the developer's note; C1 needs approval)
 
 1. **Training-period experiment (R1, proposed by the developer).**
    - Train on both regimes (452 days), or on the 100 ms regime only (2026-03-20 – 07-31, 134 days;
@@ -465,22 +482,26 @@ features end up in the final model is decided by the experiments in B8.
 | # | Decision | What it is |
 |---|---|---|
 | 24 | margin, confidence level and block length of the retention rule | A14; asked in the E0 plan |
-| — | horizon, threshold, fees, latency, sizing, batch size, LSTM dropout | unchanged from the plan |
+| 20 | window `W`: 100 or 1500 | after the phase-6 timing (A20) |
+| — | latency, sizing, streak length, batch size, LSTM dropout | open; horizon, threshold and fee set in ADR 0003 A5–A6 |
 
 ## Consequences
 
 - Phase 3 builds the block ids, per-message OFI, the grid cache (A9) and the per-representation
   statistics. OBI and the mid return are computed when samples are read. Implemented on
-  2026-12-08 (PR #4); full-period run `20261208T172304Z-d5cf15`.
+  2026-12-08 (PRs #4 and #5); full-period run `20261208T172304Z-d5cf15`.
 - A19 amends the phase-3 `features` stage on the phase-4 branch, before the phase-4 runs, so the
-  cache is rebuilt once (decision 26). Built 2026-12-12, run `20261212T112445Z-dbe5fb`.
+  cache is rebuilt once (decision 26). Built 2026-12-12 by run `20261212T112445Z-dbe5fb`, then
+  rebuilt the same day by run `20261212T120755Z-0554c0` (key `c47f27…`) after the C3 diagnostics
+  joined the stage. That is the current cache: 47 columns, schema version 2, about 45 GiB.
 - Phase 6 builds DeepLOB per A15 and adds the auxiliary input path.
 - Phase 7 runs the ablation.
 - The `lob_zscore` and `lob_relative` feature-set names are retired. A configuration is the triple
-  `(price, volume, aux)`, and E0 (`raw`, `raw`, none) is the paper's input.
+  `(price, volume, aux)`, and E0 (`raw`, `raw`, none) is the paper's input when `W` = 100. With
+  `W` = 1500 it is the paper's network on a longer window (A20).
 - `DataSpec.feature_set` is replaced by these three fields.
-- The experiment count grows with seeds. Training budget per run is measured in phase 7 before the
-  sequence starts.
+- The experiment count grows with seeds. Training time per run is measured in phase 6 before E0
+  (A20).
 - Ten sequential comparisons on one val split bias the winner's val score upwards. All experiments
   are reported, not only the winners; only the frozen final configuration is scored on test.
 

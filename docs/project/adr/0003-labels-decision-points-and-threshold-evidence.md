@@ -7,7 +7,7 @@
   - Section D: open values, set at the phase-4 gate or later.
 - **Deciders:** the developer (decisions and values), Claude (evidence, wording and proposals).
 - **Related:**
-  - `implementation-plan.md` §4 (phases 4 and 5) and §6 (decisions 6, 11, 18, 19);
+  - `implementation-plan.md` §4 (phases 4 and 5) and §6 (decisions 6, 7, 11, 18, 19);
   - `evaluation-protocol.md` ("Label", "Decision points"), `data-contract.md` ("Labels"),
     `modelling-logic.md` §5 and §7;
   - ADR 0002 (A4 continuity, A7 edge rule, A9 feature cache, A12 splits, A13 windows inside one
@@ -70,7 +70,7 @@ phase-4 evidence and sets no value.
 - **Valid share:** it falls with the horizon because a horizon may not cross a gap, a `segment`
   change or midnight (decision 6).
 
-## A. Decided on 2026-12-08 (developer)
+## A. Decided by the developer (2026-12-08; items 5 and 6 on 2026-12-12)
 
 1. **Horizon candidates for the phase-4 evidence (decision 18): 5 s, 10 s, 30 s, 1 min, 2 min, 5 min,
    10 min, 15 min.**
@@ -88,7 +88,8 @@ phase-4 evidence and sets no value.
    - Rejected:
      - **up to 1 h** (adding 30 min and 1 h): the most tradable horizons, but they cost 2.3–4.5 % of
        samples to the day boundary, each day holds only about 24–48 non-overlapping horizons, and a
-       20 s window says little about an hour ahead (decision 20 defers longer context);
+       20 s window says little about an hour ahead (decision 20 then deferred longer context; see
+       ADR 0002 A20);
      - **short only (1–60 s)**, as in the original code: a classification-only framing in which
        almost no move clears a fee.
    - The developer picks **one primary horizon** from the evidence at the gate (decision 24 uses one
@@ -98,8 +99,9 @@ phase-4 evidence and sets no value.
    mid.**
    - For each horizon, the evidence shows the share of \|r\| above each level, in total, per regime
      and per day.
-   - They are reference lines only. **Decision 11 (fee per side, latency, sizing) stays open**; the
-     backtest takes its costs from its own config in phase 8.
+   - They are reference lines only. When this was written, decision 11 was open. The fee is now set
+     (A5); latency, sizing and streak length stay open. The backtest takes its costs from its own
+     config in phase 8.
    - Why these levels: they range from discounted or maker-fee tiers up to two fees of the assumed
      order of 10 bps per side (one taker round trip). Extra levels cost nothing to show.
    - The figure of about 10 bps per side was the project documents' assumption; the developer
@@ -114,10 +116,10 @@ phase-4 evidence and sets no value.
      decision point once.
    - **Validation, test and the backtest:** every valid grid point (stride 1), as a live system
      deciding every 200 ms would. Metrics and P&L are computed on that full set.
-   - Why: neighbouring decision points share 99 of 100 window rows and almost all of the horizon, so
-     a stride loses little per epoch and saves five times the training time; the moving offset
-     avoids systematically skipping 4 of every 5 points; evaluation on every point leaves no
-     sampling choice that could flatter a result.
+   - Why: neighbouring decision points share all but one of the `W` window rows and almost all of
+     the horizon, so a stride loses little per epoch and saves five times the training time; the
+     moving offset avoids systematically skipping 4 of every 5 points; evaluation on every point
+     leaves no sampling choice that could flatter a result.
    - Rejected: a fixed stride with offset 0 everywhere, as in the original code (evaluation would
      see a fixed fifth of the points).
    - Implemented in phase 5 (`WindowDataset`); the acceptance test is the union of `stride`
@@ -186,13 +188,15 @@ phase-4 evidence and sets no value.
        scores 83 %; the selection metric, directional F1, ignores FLAT's share; class weighting in
        training is a phase-6/7 choice for the developer;
      - neighbouring decision points share most of their future, so the effective number of
-       independent UP/DOWN moves is far below the 33 million labelled points (episodes above);
+       independent UP/DOWN moves is far below the 33 million UP or DOWN points of train
+       (194 million labelled points in all; episodes above);
      - the horizon and the threshold are fixed for the whole ablation (ADR 0002 B8);
      - with a 5-minute window (ADR 0002 A20) a sample spans 15 minutes of one block and one day.
    - **Revisit after the ablation (developer, 2026-12-12).** The horizon and the threshold stay as
      set until the ablation has selected a configuration. Afterwards they may be revisited with that
      configuration: for example 5 or 15 minutes at 20 bps, or a higher threshold, each a set of
      5 seeds compared on val (ADR 0002 C4).
+
 ## B. Rules fixed earlier, implemented in phase 4
 
 1. **Label definition** (`evaluation-protocol.md`, D2):
@@ -218,9 +222,10 @@ phase-4 evidence and sets no value.
    - the evidence is shown in total and per publication regime (before / after 2026-03-19, the
      switch day in the total only). Val and test lie in the 100 ms regime, so the train days of that
      regime are the closest to the conditions a result is claimed for.
-4. **Legacy α (refactor rule 5):** the old α = 0.002 moves to config unchanged, with the comment
-   that it was only ever applied to z-scores. As a raw return it is 20 bps; it is one of the
-   candidate thresholds (C3), not a default.
+4. **Legacy α (refactor rule 5):** the old α = 0.002 is recorded in the config as a comment, which
+   says that it was only ever applied to z-scores. As a raw return it is 20 bps, which is among the
+   candidate thresholds (C3) and equals the chosen threshold, but the threshold comes from the fee
+   (A6), not from α.
 
 ## C. Proposed on 2026-12-08, approved by the developer on 2026-12-12
 
@@ -233,6 +238,9 @@ phase-4 evidence and sets no value.
      chose. The real config holds the `labels` block commented out, with the legacy α (B4).
    - Alternative: list it now with the legacy 20 bps and an invented horizon (the original
      `horizon = 100` counted rows, not time, so it has no unchanged equivalent).
+   - Done at the gate (2026-12-12, A6): the pipeline is
+     `features → feature_report → label_report → labels`, and the config holds the active `labels`
+     block with the legacy α as a comment.
 2. **Labels for every day, val and test included (recommended).**
    - The label is a deterministic function of the raw mid with values set from train. It is not
      fitted on any split, like the feature cache (`data-separation.md`).
@@ -251,9 +259,10 @@ phase-4 evidence and sets no value.
    - `label_report`: the evidence, from the feature cache, train days only. Output `report.json` and
      `report.md` in its cache directory. Its key covers the `features`, `splits`, `label_evidence`
      and `feature_report` sections (the last for `regime_switch`), the features key and its code.
-   - `labels`: `cache/labels/<key>/date=D/y.npy` (int8) and `meta.json` (horizon, threshold,
-     encoding, class counts), separate from the feature cache (`data-contract.md`). Its key covers
-     the `labels` section, not `label_evidence`.
+   - `labels`: `cache/labels/<key>/date=D/y.npy` (int8) and `meta.json` (horizon in seconds and
+     steps, threshold, `grid_ms`, encoding; per day the points, the first `ts` and the class counts,
+     except on test days), separate from the feature cache (`data-contract.md`). Its key covers the
+     `features`, `splits` and `labels` sections and the features key, not `label_evidence`.
    - Class encoding: DOWN 0, FLAT 1, UP 2, no label −1.
 5. **Config fields carry their unit:** `label_evidence.horizons_s`, `thresholds_bps`,
    `cost_levels_bps`; `labels.horizon_s`, `labels.threshold_bps`. Validation: every horizon is a
@@ -281,8 +290,9 @@ phase-4 evidence and sets no value.
 - Phase 4 builds `hft.labels` (label function, evidence, stages), the `label_evidence` and `labels`
   config sections, and the tests of D2 and D5. The validity-reviewer reviews it before the gate.
   **Built 2026-12-12**; the evidence is the `label_report` of run `20261212T120755Z-0554c0`
-  (452 train days, `report.md` and `report.json` under `cache/label_report/918716e8…`; the run
-  `20261212T142835Z-c15ffe` at `a5da7aa` reproduced it byte for byte under `f9555079…`). The label
+  (452 train days, `report.md` and `report.json`, originally under `cache/label_report/918716e8…`;
+  the current copy, reproduced byte for byte by run `20261212T142835Z-c15ffe` at `a5da7aa`, is
+  under `f9555079…`). The label
   cache for 10 minutes and 20 bps was built by that run: `cache/labels/3333e987…`, 583 days, 242 MB;
   train 8.5 % DOWN / 83.1 % FLAT / 8.4 % UP; no class counts for the 64 test days.
 - No result-producing training starts before the gate sets the horizon and the threshold.

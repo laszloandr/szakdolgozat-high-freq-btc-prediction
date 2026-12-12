@@ -8,9 +8,11 @@ the signal in a backtest that includes costs. A result is a set of metrics produ
 
 This project follows the lightweight data science framework in `.claude/` (see `.claude/README.md`).
 
-**State.** Refactoring in progress (`docs/project/implementation-plan.md`). The root `*.py` and
-`*.ipynb` files are the original, defective pipeline. They are moved into `src/hft/` phase by phase
-(`docs/project/file-map.md`). Old metrics are invalid and are never used as targets or sanity checks.
+**State.** Refactoring in progress (`docs/project/implementation-plan.md`): phases 0–4 done (PRs
+#1–#6, the last merged 2026-12-12); phase 5 (windows, sample reading, per-batch z-score) is next.
+The root `*.py` and `*.ipynb` files are the original, defective pipeline. They are moved into
+`src/hft/` phase by phase (`docs/project/file-map.md`). Old metrics are invalid and are never used
+as targets or sanity checks.
 
 ## Use case
 
@@ -78,7 +80,7 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 | Configuration | `configs/` (`smoke.yaml`: synthetic days written by `scripts/smoke`, `data_root: .smoke`) |
 | Input data (immutable) | `<data_root>/lob/bybit-spot-BTCUSDT/` (`~/hft-data`), outside the repo and outside cloud-synced folders |
 | Raw archive files (transient) | `ingest.raw_dir` (`~/data/lob-raw`); deleted once their day is verified |
-| Stored intermediate results | `<data_root>/cache/<stage>/<key>/` (for example the feature cache, about 48 GB for the full period) |
+| Stored intermediate results | `<data_root>/cache/<stage>/<key>/` (for example the feature cache, about 45 GiB (48 GB) for the full period, 47 columns) |
 | Runs | `<data_root>/runs/<run_id>/` |
 | Notebooks | viewers over finished runs only, committed without outputs |
 | Old reference code and artifacts | `legacy/` (artifacts there are local only and ignored by git) |
@@ -89,7 +91,8 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 - Rows with `valid = false` are never used as inputs or labels; a window or horizon never crosses a
   `segment` boundary (Bybit service restart or resync).
 - Normalisation statistics for day D come only from days before D (D1).
-- Labels come from raw Float64 mid over a time horizon. They never come from features (D2, D15).
+- Labels come from the raw mid (exact int64 half-ticks from the level-0 ticks; float input is
+  refused, ADR 0003 C7) over a time horizon. They never come from features (D2, D15).
 - Windows and horizons never span a gap (D3).
 - Splits are by date with an embargo. Only `hft eval --final` may evaluate on the test split (D4);
   the causal feature cache and descriptive diagnostics cover every day, and no modelling choice uses
@@ -113,7 +116,7 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 ## Documentation
 
 - `docs/project/implementation-plan.md`: phases, dependencies, risks, acceptance criteria, decisions
-- `docs/project/known-defects.md`: defects D1–D18 with required behaviour and acceptance tests
+- `docs/project/known-defects.md`: defects D1–D19 with required behaviour and acceptance tests
 - `docs/project/discovery-report.md`: verified review of the original code at `490027e`
 - `docs/project/local-pipeline-requirements.md`: what the pipeline must do, and what it deliberately
   does not do
@@ -121,7 +124,7 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 - `docs/project/bybit-format-notes.md`: the observed format of the Bybit archive
 - `docs/project/adr/`: architecture decision records (0001: Bybit source and per-message store;
   0002: time grid, normalisation, input representations and the ablation framework;
-  0003: labels, decision points and the threshold evidence)
+  0003: labels, decision points and the threshold evidence; 0004: toolchain and process decisions)
 - `docs/project/evaluation-protocol.md`: splits, labels, metrics, baselines, backtest rules
 - `docs/project/file-map.md`: which original file becomes which module
 - `docs/project/modelling-logic.md`: the whole target flow from order book to result, step by step
@@ -131,7 +134,8 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 ## Decisions that belong to the developer
 
 All decisions are listed in `docs/project/implementation-plan.md` §6; those behind the features and
-the experiments are also in ADR 0002, those behind the labels in ADR 0003.
+the experiments are also in ADR 0002, those behind the labels in ADR 0003, and the toolchain and
+process decisions (1–3, 5, Python 3.14 of 7, the batch part of 10) in ADR 0004.
 
 Decided so far:
 - on 2026-12-05: data range, data root, clock and ingest gap threshold;
@@ -166,8 +170,14 @@ Still open:
 - margin, confidence level and block length of the ablation's retention rule (24): deferred; the
   plan for E0 must ask for them before any ablation run;
 - LSTM dropout, batch size;
-- latency and sizing (the fee is decided);
-- MLflow;
-- a trades source for traded volume.
+- latency, sizing and streak length (the fee is decided; 11, ADR 0003 D);
+- MLflow: deferred (decision 5); reopen when comparing more than about 20 runs with `runs diff`
+  becomes slow (plan §2.3);
+- a trades source for traded volume;
+- the training-period experiment R1 (ADR 0002 C1, awaits approval);
+- the calibration bins (phase-7 plan) and, later, a confidence cut-off for trading and any
+  recalibration (27);
+- a volatility-scaled threshold, only if the per-day class spread calls for it (ADR 0003 D);
+- the forensic check of the old trading result (4, optional).
 
 Configuration values are never chosen in code (`.claude/rules/config.md`).

@@ -2,7 +2,9 @@
 
 Status:
 - Approved on 2026-12-05.
-- Decisions 1–3 taken, plus the Python version from decision 7 (§6).
+- Decisions: see §6. Open: 4, 9, 10 (batch size, lr), 11 (latency, sizing, streak length), 12, 20 (the
+  ablation window), 24 (margin, confidence level, block length), 27 (confidence cut-off,
+  recalibration).
 - Phase 0 done (PR #1).
 - Phase 1 done (PR #2).
 - Phase 2 done (PR #3): the source changed from lakeapi (Binance) to Bybit's archive; ingest built
@@ -16,12 +18,12 @@ Status:
   - the validity review found no look-ahead, and its findings are fixed;
   - every phase-3 decision is taken (ADR 0002 A1–A18).
 
-- Phase 4 (labels and threshold evidence) built on branch `refactor/phase-4-labels` (2026-12-12):
+- Phase 4 done (2026-12-12, PR #6, merged):
   - decisions 18 and 19, the evidence cost levels and the threshold form taken on 2026-12-08; ADR 0003
     section C approved on 2026-12-12 (`adr/0003-labels-decision-points-and-threshold-evidence.md`);
   - built: `hft.labels` (label function, `label_report` and `labels` stages), the `label_evidence`
-    and `labels` config sections; `hft run` runs `features → feature_report → label_report`; the
-    `labels` stage joins at the gate (C1);
+    and `labels` config sections; until the gate, `hft run` ran `features → feature_report →
+    label_report`; the `labels` stage joined at the gate (C1);
   - full-period run `20261212T120755Z-0554c0` (266 s, clean revision `0ffa3a7`): feature cache, feature report
     and the label evidence from 452 train days;
   - validity review done 2026-12-12: no critical findings; its two warnings (run on a dirty tree,
@@ -34,6 +36,8 @@ Status:
 - Decision 26 (2026-12-11): a scalar deep OFI column, `net_ofi_deep` (ADR 0002 A19). It amends the
   phase-3 `features` stage on the phase-4 branch (Phase 3, "Amendment"). Built 2026-12-12; σ floor
   0.179 BTC; ablation experiment E8 (C2) and the feature-report evidence (C3) approved 2026-12-12.
+- Phase 5 (windows, sample reading, per-batch z-score) is next; the docs were reviewed after the
+  phase-4 merge on branch `refactor/phase-5-windows`.
 - Earlier steps:
   - Decisions 7 (phase-3 values), 8 and 13 were taken on 2026-12-06.
   - Proposals 14–20 were recorded on 2026-12-07 (§6).
@@ -54,7 +58,7 @@ Status:
 - The framework rules in `.claude/rules/`.
 
 **Relation to `refactor-plan.md`.**
-- If approved, this plan replaces that file's phase table.
+- Approved 2026-12-05 (decision 1); this plan replaces that file's phase table.
 - Its rules 1–8 stay in force: in-place `git mv`, do not reproduce old metrics, one phase per branch,
   tests first, literals move to config unchanged, delete dead code, scope discipline, and the user
   runs anything long or credentialed.
@@ -168,7 +172,7 @@ framework.
 | Current docs | Proposal | Reason |
 |---|---|---|
 | `features/<hash>/…/{X, ts, mid, y}`: labels inside the feature cache | Two caches: `features/<hash>/` (X, ts, mid) and `labels/<hash>/` (y) | Requirement R2: changing the threshold must not rebuild normalisation. It also makes "labels never see features" structural (D2). |
-| Windows may cross midnight when the data is continuous (`data-contract.md`, "Gaps") | Windows and horizons stay inside one UTC day (decision 6) | The loss is (window + horizon) / 1 day of samples: about 0.04 % for 20 s + 15 s. Bybit day files are not continuous at midnight anyway: a hole of up to 3 s, and `segment` restarts. In exchange, the dataset becomes a per-day index with no cross-file stitching, which is the source of H3/H7-type bugs. |
+| Windows may cross midnight when the data is continuous (`data-contract.md`, "Gaps") | Windows and horizons stay inside one UTC day (decision 6) | The loss is (window + horizon) / 1 day of samples: about 0.7 % for 20 s + 10 min and about 1 % for 5 min + 10 min (the chosen horizon, ADR 0003 A6). Bybit day files are not continuous at midnight anyway: a hole of up to 3 s, and `segment` restarts. In exchange, the dataset becomes a per-day index with no cross-file stitching, which is the source of H3/H7-type bugs. |
 | `run.log` + `events.jsonl` + `manifest.json` + `metrics.json` | `run.log`, `manifest.json`, `metrics.json` | `events.jsonl` serves no listed requirement. The manifest already holds per-stage status (O4). |
 | MLflow as the comparison index (R5, phase 7) | `hft runs list / show / diff` over the JSON files. MLflow deferred (decision 5). | The `run-record` skill: MLflow "is never a mandatory dependency". With one user, diffing JSON covers R5 until the number of runs makes it a bottleneck. |
 | Trainer keeps AdamW, early stopping and checkpointing, drops AMP | Also drop micro-batches and gradient accumulation | They existed for a 4 GB GPU. On unified memory a plain batch is simpler, and N8 disappears. Re-add only when a measured memory limit requires it. |
@@ -238,9 +242,10 @@ src/hft/
     metrics.py     metric set per split and per day; baselines in the same table
   backtest/        fills (ask/bid, latency, fees), streak strategy, P&L and metrics
   viz/             downsampled figures and HTML report from run artifacts
-  cli.py           hft ingest | features | labels | train | eval | backtest | report | run | runs
+  cli.py           hft run [--from/--to/--force] | runs | ingest; later eval --final, report
 configs/           smoke.yaml (synthetic), base.yaml (real data); values from the user
-tests/             unit/, invariants/ (causality, alignment, guards), smoke/
+tests/             flat, one file per module or invariant (test_causality.py, test_hygiene.py, …);
+                   helpers.py, book_factory.py, lob_factory.py; scripts/smoke runs configs/smoke.yaml
 scripts/check      ruff + pytest -m "not slow"   (the hook target)
 scripts/format     ruff format <file>
 ```
@@ -248,13 +253,15 @@ scripts/format     ruff format <file>
 **Contracts that make the critical defects structurally impossible.** These matter more than any
 individual fix.
 
-1. `labels.forward(ts: int64[], mid_raw: float64[], cfg)` never receives a feature array, so H2 is
+1. `hft.labels.forward.labels(mid2: int64[], block: int32[], steps, threshold_bps)` takes twice the
+   mid in half-ticks and refuses float input (ADR 0003 C7), never a feature array, so H2 is
    ruled out by the signature.
 2. `features.normalize.stats_for(day)` reads only cached statistics of earlier days, so H1 is ruled
    out by construction and checked by the perturbation test.
 3. `WindowDataset[i]` returns `(x, y, ts_decision)`, and `Predictions` requires `ts`. There is no
    positional alignment anywhere, so N1 and H8 are ruled out.
-4. `LobLoader.days(Split.TEST)` raises unless `allow_test=True`, and only `eval --final` passes it.
+4. `hft.datasets.splits.days(cfg, Split.TEST)` raises unless `allow_test=True` (the phase-5
+   `WindowDataset` adds the same guard), and only `eval --final` passes it.
    This rules out H4 test leakage.
 5. The backtest takes `Predictions` plus the raw store and fills strictly after `ts + latency`,
    which rules out H6's same-row fills.
@@ -262,7 +269,7 @@ individual fix.
 **Stages in `hft run`** (a fixed order; no DAG):
 
 ```
-features → labels → train → eval → backtest → report
+features → feature_report → label_report → labels → train → eval → backtest → report
 ```
 
 - `ingest` is separate (`hft ingest`). The user runs it because it takes hours, and its output is
@@ -314,7 +321,7 @@ is out of scope unless the user asks.
 **Acceptance.**
 - `git ls-files` has no file over 1 MB.
 - No tracked notebook contains outputs.
-- `known-defects.md` status table lists D1–D18.
+- `known-defects.md` status table lists D1–D18 (D19 added 2026-12-08).
 - No document references a skill that does not exist.
 
 ### Phase 1: Scaffold and pipeline skeleton
@@ -382,7 +389,7 @@ of them carried over.
 | `hft/data/ingest.py` | Download (atomic, MD5-checked, retries, bounded prefetch), the per-day loop, single components, report; every execution is a tracked run |
 | `hft/runner/record.py` | Run-record helpers moved out of `runner/run.py`, shared by `hft run` and `hft ingest` |
 | CLI | `hft ingest run [--cleanup-dry-run]`, `download/convert/verify --date`, `cleanup [--date] [--dry-run]`, `report` |
-| `hft/data/gaps.py` | **Still to do** (the ingest already counts gaps per day; the reusable mask comes with its first consumer in phase 3) |
+| `hft/data/gaps.py` | **Built in phase 3** (PR #4): block ids from gaps, `segment` and `valid` |
 
 Documentation: `data-download.md`, `data-contract.md`, `bybit-format-notes.md` (observations on
 seven sample days).
@@ -458,7 +465,7 @@ Builds `hft/data/gaps.py` (gap, `segment` and `valid` mask) as its first item.
 | Real-data check (`slow` test) | Opens one stored day under `run.data_root` (skipped if absent): schema, `ts` non-decreasing, `valid`, `segment` non-decreasing from 0, gap mask agrees with the manifest's gap count |
 | Per-day sufficient statistics | count, mean and M2 (sum of squared deviations) over the day's usable grid points, in one pass for every representation: price `raw`/`ticks`/`bps` and size `raw`/`log1p`, each pooled per kind; every auxiliary column, derived ones included. One small file per day. Merged with the pairwise (Chan) formula, which stays exact for prices near 10⁵ where sum and sum of squares lose precision. Causal online statistics, so they run on every day (`data-separation.md`). |
 | `stats_for(D)` | Merges days D−k…D−1 only; raises for warm-up days and when one of those days is missing |
-| Feature writer | Decision 23: `cache/features/<key>/date=D/` with `ts` int64 ns, `block` int32, `price` int32 ticks `[n, 20]`, `size` float32 `[n, 20]`, `net_ofi` and `absolute_ofi_sum` float32, `update_count` and `book_age_ms` int32, and `meta.json`. Every grid point of the day is stored, gaps included. 46 columns, about 81 MB a day and 47 GB in all. Nothing is normalised. Column names and order are asserted and written to `meta.json`. |
+| Feature writer | Decision 23: `cache/features/<key>/date=D/` with `ts` int64 ns, `block` int32, `price` int32 ticks `[n, 20]`, `size` float32 `[n, 20]`, `net_ofi` and `absolute_ofi_sum` float32, `update_count` and `book_age_ms` int32, and `meta.json`. Every grid point of the day is stored, gaps included. 46 columns, about 81 MB a day and 47 GB in all (47 columns, about 83 MB a day and about 45 GiB since `net_ofi_deep`, decision 26). Nothing is normalised. Column names and order are asserted and written to `meta.json`. |
 | Stage | `features`: the grid cache and the statistics, with a cache key over the feature config and the input day identities (manifest raw sha256 and Parquet size). The representations to compute statistics for are listed in config. |
 
 **Risks.**
@@ -466,7 +473,7 @@ Builds `hft/data/gaps.py` (gap, `segment` and `valid` mask) as its first item.
 - Disk:
   - At most 432,000 grid points a day.
   - The representation-independent cache is about 81 MB a day and 47 GB for the period
-    (decision 23).
+    (decision 23); with `net_ofi_deep` (decision 26) about 83 MB a day and 45 GiB.
   - There are no normalised per-experiment caches; one would cost about 40 GB.
   - A size check runs before building. 187 GB were free on 2026-12-06.
 - The interval aggregates may not be comparable across the push-grid switch (about 1 message per
@@ -510,8 +517,10 @@ Builds `hft/data/gaps.py` (gap, `segment` and `valid` mask) as its first item.
 
 **Amendment: deep OFI (decision 26, ADR 0002 A19, 2026-12-11).** Built on branch
 `refactor/phase-4-labels` before the phase-4 runs; reviewed in the phase-4 validity-reviewer pass.
-**Built 2026-12-12:** full-period run `20261212T112445Z-dbe5fb` (143 s, 45 GiB cache, schema
-version 2); every earlier column is identical to run `20261208T172304Z-d5cf15` on the checked days.
+**Built 2026-12-12:** first on a dirty tree (run `20261212T112445Z-dbe5fb`, 143 s, cache since
+deleted), then on the clean revision `0ffa3a7` by run `20261212T120755Z-0554c0`, which built the
+current cache `c47f27…` (47 columns, schema version 2, about 192 bytes per point, about 45 GiB).
+Every earlier column is identical to run `20261208T172304Z-d5cf15` on the checked days.
 
 | Item | Action |
 |---|---|
@@ -519,8 +528,8 @@ version 2); every earlier column is identical to run `20261208T172304Z-d5cf15` o
 | `hft/features/grid.py` | `net_ofi_deep`: interval sum per grid point with the `net_ofi` rules (NaN at unusable points, 0 for an empty interval inside a block). |
 | `hft/features/stage.py` | Writes `net_ofi_deep.npy` (float32); adds `aux:net_ofi_deep` to the per-day statistics and its quantiles to the diagnostics. |
 | `hft/features/represent.py` | `net_ofi_deep` in `STORED_AUX` and `MODEL_AUX`. |
-| `hft/features/report.py` | Rolling σ of the new column (σ-floor evidence, A18 rule); ADR 0002 C3 if approved. |
-| Docs | `data-contract.md` (definition, cache schema), `feature-storage.md`, `modelling-logic.md`, `evaluation-protocol.md` (E8 once C2 is approved), `CLAUDE.md`. |
+| `hft/features/report.py` | Rolling σ of the new column (σ-floor evidence, A18 rule); the ADR 0002 C3 evidence (approved 2026-12-12). |
+| Docs | `data-contract.md` (definition, cache schema), `feature-storage.md`, `modelling-logic.md`, `evaluation-protocol.md` (E8, C2 approved 2026-12-12), `CLAUDE.md`. |
 
 Acceptance (tests first):
 - A deep-level size change with level 0 unchanged gives the expected value; a level-0-only size
@@ -540,7 +549,8 @@ Acceptance (tests first):
 **Goal.** Correct labels from raw prices, and the evidence for the user to set the threshold. This
 closes D2 and D5.
 **Depends on.** Phase 3 (mid and ts in the cache), the phase-5 split definition for "train days only"
-(see the note below), and decision 7 (horizon).
+(see the note below), and decision 18 (horizon candidates); the horizon and the threshold are set
+at the gate.
 
 **Note on ordering.** The evidence must come from train days only, so the split date ranges and the
 `Split` enum from phase 5 are needed here. `datasets/splits.py` (date ranges plus the test guard only,
@@ -551,7 +561,7 @@ this phase reuses it.
 |---|---|
 | `hft/labels/forward.py` | **Built 2026-12-12.** On the grid: the future mid is the raw mid at grid point `t + horizon`. Invalid (−1) if that point is past the end of the day or not in `t`'s block (gap, `segment` boundary, `valid = false`). Classes by threshold. |
 | `hft/labels/evidence.py` | On train days, for every candidate horizon (decision 18): distribution of \|r\|, share of exact zeros, class balance for candidate thresholds, median spread in return units, and the share of \|r\| above each configured cost level (for example one and two fees per side, decision 11). Shown in total and per publication regime (before / after 2026-03-19). Written as JSON plus a small table in the stage's artifacts. |
-| Stage | `labels`, with a cache separate from features |
+| Stages | `label_report` (evidence, train days only) and `labels` (`cache/labels/<key>/`, separate from features; ADR 0003 C4) |
 | `datasets/splits.py` (minimal) | Built in phase 3; reused here for the train-only evidence |
 
 **Gate.** **Passed 2026-12-12 (ADR 0003 A6): horizon 600 s, threshold 20 bps; the `labels` stage
@@ -567,7 +577,8 @@ joined the pipeline.**
 - Short horizons move less than the fee. On sample days (2026-12-06) the median |r| was 0.5–2.1 bps
   at 10 s and 1.9–5.6 bps at 60 s, against fees of the order of 10 bps per side. A horizon can give
   good classification metrics and still no tradable edge; the evidence shows both so the choice is
-  made knowingly (decision 18).
+  made knowingly (decision 18). Resolved at the gate: 10 minutes with the threshold at the 20 bps
+  round-trip fee (ADR 0003 A5, A6).
 **Acceptance.** These are the acceptance tests for D2:
 - Labels are identical for two feature caches with different normalisation.
 - A hand-built path gives the right class just above and just below the threshold.
@@ -589,6 +600,8 @@ joined the pipeline.**
 | Train sampling | Shuffle inside train only, seeded; val and test sequential. With decision 19: train uses `stride` with a new random offset `0 … stride−1` per epoch, drawn from the run seed and the epoch number, so every valid point serves as a decision point over the epochs. |
 | Evaluation sampling | With decision 19: val, test and the backtest use every valid grid point (`stride = 1`), as a live system deciding every 200 ms would |
 | Representation on read | Decision 23: each sample reads its window plus one previous row from the memmap; the configured price and volume representation, the selected derived auxiliary columns and the day's z-score are applied per batch; the auxiliary block is returned separately. Throughput is measured before any optimisation. |
+| Window length (decision 20, ADR 0002 A20) | `W` is a config value; the index requires the whole window `j−W+1 … j` inside one block and one UTC day. `W` = 100 and 1500 must both work; the ablation's value is set after the phase-6 timing. |
+| σ floors (decision 15, ADR 0002 A18, A19) | The decided values go into config as numbers per auxiliary column: `mid_return` 5.6·10⁻⁶, `obi_l1` 0.250, `obi_l10` 0.176, `net_ofi` 0.088 BTC, `absolute_ofi_sum` 0.078 BTC, `net_ofi_deep` 0.179 BTC. The level block has no floor (σ = 0 fails). A day on which a floor binds is recorded in the run record. |
 
 **Risks.** Random access across many memmapped days can be slow on first touch. Measure before
 optimising (a per-epoch day-shuffle is the simple fallback).
@@ -618,8 +631,8 @@ the import-time prints and `time` calls.
 | Check against the paper | **Done 2026-12-08** (ADR 0002 A15): the paper has two 4×1@16 convolutions after each of the three spatial convolutions, 16 filters, and a three-branch Inception@32; the code at `490027e` has no temporal convolution, 32 filters and a four-branch 32-channel Inception. Recorded as D19 in `known-defects.md`. |
 | Window timing (decision 20, ADR 0002 A20) | Before E0: one training epoch (or a fixed number of batches) timed with `W` = 100 and `W` = 1500 on the same days, device and batch size; the time per full run is extrapolated and reported with the ablation's run count. The developer sets the window from it. A test asserts that the network accepts any `W` and keeps the time length (the aux block meets row `j`). |
 | Auxiliary input (ADR 0002 B7) | The auxiliary block (`W × K`) bypasses the convolution and Inception stack and is concatenated with its output per time step, before the LSTM. The stack must keep the time length `W`; a test asserts it and that aux row `j` meets level row `j`. With `K = 0` the module equals the original; with `K > 0` only the LSTM input width changes (`4 × hidden × K` more weights, logged). One configured class, no per-experiment copies. `DataSpec` names both blocks. |
-| Reference architecture (decisions 25, 25a) | Decided 2026-12-08: the paper's version. Fixed before E0 and through E0–E7. Tests: a forward pass keeps the time length 100 at every stage; the parameter count matches the layer list in ADR 0002 A15. |
-| Multi-scale input (decision 20, if accepted) | An optional second, coarse branch (for example 1 s aggregates over the last minutes) whose summary is concatenated before the head. Built only after the single-scale DeepLOB has a val result to compare against. |
+| Reference architecture (decisions 25, 25a) | Decided 2026-12-08: the paper's version. Fixed before E0 and through E0–E8. Tests: a forward pass keeps the time length `W` at every stage (`W` = 100 and 1500); the parameter count matches the layer list in ADR 0002 A15. |
+| Multi-scale input | **Dropped 2026-12-12** (decision 20, ADR 0002 A20): no coarse second branch and no coarser grid; the only longer context is a longer window on the 200 ms grid. |
 
 **Risks.**
 - MPS support and speed for LSTM and Conv2d at this size are untested. CPU fallback through
@@ -657,8 +670,8 @@ metrics twice is what produced the duplicated sklearn and GPU code in the old re
 | Calibration (decision 27, ADR 0002 A21) | Per evaluated split and class: reliability table (bins fixed when phase 7 is planned) and expected calibration error, in total and per regime; in `metrics.json` and the report. Tests: perfectly calibrated synthetic probabilities give an error near 0; constant over-confident ones give the known gap. Not a selection metric. |
 | `eval --final` | The only `allow_test=True` call; appends to `docs/test-log.md`, which this phase creates (header only) |
 | Config binding | Eval loads the training run's `DataSpec` and label config; a mismatch raises |
-| Window length (decision 20) | **The ablation's window is set by the developer from the phase-6 timing (ADR 0002 A20): `W` = 100 or 1500.** `W = 100` is the paper's value, not a measured one. Candidate lengths are a config list; each is a separate training run compared on val only, with `hft runs diff`. The test split plays no part. |
-| Ablation (ADR 0002 B8, decision 24) | Experiments E0–E7 (`evaluation-protocol.md`; E8 and E9 dropped, ADR 0002 A16), each a separate run that differs from its reference in one setting; everything else is held equal and any deviation is recorded. Started only after the P4 gate (horizon, threshold) and decisions 24 and 25. A removal check on the final set. All experiments are reported. |
+| Window length (decision 20) | **The ablation's window is set by the developer from the phase-6 timing (ADR 0002 A20): `W` = 100 or 1500.** It stays fixed through E0–E8 (ADR 0002 B8). `W = 100` is the paper's value, not a measured one. The test split plays no part. |
+| Ablation (ADR 0002 B8, decision 24) | Experiments E0–E8 (`evaluation-protocol.md`; the original E8 and E9 were dropped in ADR 0002 A16; E8 is now E7 + `net_ofi_deep`, decision 26, ADR 0002 C2), each a separate run that differs from its reference in one setting; everything else is held equal and any deviation is recorded. Started only after the P4 gate (horizon, threshold) and decisions 24 and 25. A removal check on the final set. All experiments are reported. |
 | Gate before E0 | The plan for E0 (`/plan`) asks the developer for decision 24's open values (the margin, the confidence level and the bootstrap block length of the retention rule) before any ablation run starts. |
 | Seeds | 5 per configuration (decision 24), a fixed seed list in config; per day, the metric is averaged over the seeds before the paired comparison; the seed spread is reported |
 | Paired comparison | Selection metric directional F1 on val. A setting is kept if the per-day paired difference against its reference has a block-bootstrap confidence interval (over days) whose lower bound exceeds a margin (decision 24; the margin, confidence level and block length are the developer's values) |
@@ -668,8 +681,9 @@ metrics twice is what produced the duplicated sklearn and GPU code in the old re
 
 **Risks.**
 - Wall-clock time on a laptop is unknown. Measure throughput on one real day before choosing the epoch
-  budget. The ablation multiplies it: up to 10 experiments plus removal checks, times the number of
-  seeds. The user starts the long runs.
+  budget. The ablation multiplies it: E0–E8 and the optional E3b, plus removal checks, 5 seeds
+  each, about 65 training runs (decision 24), and a 5-minute window may make each run about 15 times
+  longer (ADR 0002 A20). The user starts the long runs.
 - Resume is equivalent, not bit-identical (accepted shortfall O5). MPS is not fully deterministic, so
   seed-for-seed identity is asserted on CPU only, and the run record names the device.
 - Sequential selection on one val split makes the winner's val score optimistic. Report every
@@ -702,7 +716,8 @@ can be built and tested on synthetic predictions as soon as `Predictions` exists
 | Metrics | Gross and net P&L (compounded, and labelled as such), number of trades, turnover, average holding time, win/loss/zero-move counts, max drawdown, Sharpe on daily net returns annualised on calendar days, buy-and-hold over the same period |
 | Validation | Config rejects zero fee or zero latency unless `frictionless_diagnostic: true`, which marks the run `provisional` |
 
-**Risks.** Fee and latency values strongly drive the result and belong to the user (decision 11).
+**Risks.** The fee is decided (Bybit spot, 0.1 % per side, 20 bps a round trip, ADR 0003 A5).
+Latency, sizing and streak length strongly drive the result and belong to the user (decision 11).
 **Acceptance.** These are the acceptance tests for D6:
 - An alternating strategy on a flat path loses about `n_trades × (spread + 2 × fee)`.
 - With latency > 0, no fill uses a price from tick `j`.
@@ -747,8 +762,8 @@ covers N14.
 - For phases 3, 4, 5, 7 and 8, the validity-reviewer agent has reviewed the change.
 - The status table in `known-defects.md` is updated; new findings are recorded as `open` and not
   fixed in passing.
-- The commit uses `refactor(<scope>): …` or `fix(<scope>): …`, and moved literals are named in the
-  message.
+- Commits follow Conventional Commits (`feat`, `fix`, `refactor`, `docs`, `chore`, optional scope),
+  and moved literals are named in the message.
 
 ---
 
@@ -776,32 +791,32 @@ Recommendations are marked. Values are never chosen in code (`.claude/rules/conf
 
 | # | Decision | Options and consequences |
 |---|---|---|
-| 1 | Adopt this plan in place of `refactor-plan.md`'s phase table | **Decided 2026-12-05: yes.** |
-| 2 | Old checkpoints and HTML reports | **Decided 2026-12-05:** `obsolete/` is renamed `legacy/`. The old `models/`, `results/` and stray output move into it locally and are ignored by git. |
-| 3 | README now | **Decided 2026-12-05:** short README in phase 0 saying the published metrics are invalid. |
+| 1 | Adopt this plan in place of `refactor-plan.md`'s phase table | **Decided 2026-12-05: yes** (ADR 0004 A1). |
+| 2 | Old checkpoints and HTML reports | **Decided 2026-12-05:** `obsolete/` is renamed `legacy/`. The old `models/`, `results/` and stray output move into it locally and are ignored by git (ADR 0004 A2). |
+| 3 | README now | **Decided 2026-12-05:** short README in phase 0 saying the published metrics are invalid (ADR 0004 A3). |
 | 4 | Forensic check of the old trading result | A permutation test on the existing March predictions file, outside the refactor, to quantify N1 for the thesis text. Cheap if the file is available locally; needs the user's data. **Optional; the user decides whether the thesis needs it.** |
-| 5 | MLflow | **Defer (recommended);** `hft runs diff` covers comparison. Or adopt it in P7 as an addition to the run record. |
-| 6 | Windows inside one UTC day | **Decided 2026-12-08: yes.** The loss is (window + horizon) / 1 day: about 0.09 % for 20 s + 60 s, about 1 % for 20 s + 15 min. Midnight is not continuous anyway (a hole of up to 3 s, `segment` restarts), one day's statistics apply to a whole sample, and splits are whole days. |
-| 7 | Data and label values | **Decided 2026-12-05:** Python 3.14; data root `~/hft-data`; data range 2025-05-01 → 2026-12-04 (Bybit spot); clock `ts`; ingest gap threshold 2 s; 10 levels stored. **Decided 2026-12-06:** warm-up `k` = 5 days; depth used by the model 10; gap threshold for windows and horizons 2 s; window `W` = 100 grid steps (20 s on the 200 ms grid); training stride 5 (1 s); the horizon is set at the P4 gate from the evidence. Evidence (sample days and all 583 days): steps over 2 s are 218 on 90 days (0.24 h in total), steps over 1 s are 41,269 on 371 days and are quiet, unchanged books rather than outages, so 1 s would discard valid data. Horizon 600 s and threshold 20 bps set at the P4 gate on 2026-12-12 (ADR 0003 A6). **Split design (developer, 2026-12-07):** train contains both publication regimes (200 ms before 2026-03-19, 100 ms from then on); val and test lie in the 100 ms regime, the conditions the result is claimed for. **Decided 2026-12-08:** warm-up 2025-05-01 – 05-05; train 2025-05-06 – 2026-07-31 (452 days, 135 of them in the 100 ms regime); embargo 2026-08-01; val 2026-08-02 – 09-30 (60 days); embargo 2026-10-01; test 2026-10-02 – 12-04 (64 days). Nothing from 2026-08-01 on is used for training. |
+| 5 | MLflow | **Decided 2026-12-05 with the plan (§2.2, §2.3): deferred (ADR 0004 A5);** `hft runs diff` covers comparison. Reopen when comparing more than about 20 runs by `runs diff` becomes slow. |
+| 6 | Windows inside one UTC day | **Decided 2026-12-08: yes.** The loss is (window + horizon) / 1 day: about 0.09 % for 20 s + 60 s, about 1 % for 20 s + 15 min; for the chosen 10-minute horizon about 0.7 % with `W` = 100 and about 1 % with `W` = 1500. Midnight is not continuous anyway (a hole of up to 3 s, `segment` restarts), one day's statistics apply to a whole sample, and splits are whole days. |
+| 7 | Data and label values | **Decided 2026-12-05:** Python 3.14 (ADR 0004 A4); data root `~/hft-data`; data range 2025-05-01 → 2026-12-04 (Bybit spot); clock `ts`; ingest gap threshold 2 s; 10 levels stored. **Decided 2026-12-06:** warm-up `k` = 5 days; depth used by the model 10; gap threshold for windows and horizons 2 s; window `W` = 100 grid steps (20 s on the 200 ms grid); training stride 5 (1 s); the horizon is set at the P4 gate from the evidence. Evidence (sample days and all 583 days): steps over 2 s are 218 on 90 days (0.24 h in total), steps over 1 s are 41,269 on 371 days and are quiet, unchanged books rather than outages, so 1 s would discard valid data. Horizon 600 s and threshold 20 bps set at the P4 gate on 2026-12-12 (ADR 0003 A6). **Split design (developer, 2026-12-07):** train contains both publication regimes (200 ms before 2026-03-19, 100 ms from then on); val and test lie in the 100 ms regime, the conditions the result is claimed for. **Decided 2026-12-08:** warm-up 2025-05-01 – 05-05; train 2025-05-06 – 2026-07-31 (452 days, 135 of them in the 100 ms regime); embargo 2026-08-01; val 2026-08-02 – 09-30 (60 days); embargo 2026-10-01; test 2026-10-02 – 12-04 (64 days). Nothing from 2026-08-01 on is used for training. |
 | 8 | DeepLOB input layout (N13) | **Decided 2026-12-06: per level `[ask_p, ask_s, bid_p, bid_s]`**, as the 1×2 stride-2 convolutions assume: the first pairs price with size, the second ask with bid at the same level. The rejected all-bids-then-all-asks block paired adjacent same-side levels in the second convolution. |
 | 9 | LSTM dropout | None (the current effective behaviour), or real dropout on the LSTM output with a value from config. |
-| 10 | Batch size | **Batch 1,024, mean loss, no accumulation, lr 1e-3 (recommended).** This is what effectively ran: AdamW's update barely changes when the loss is summed rather than averaged. Or another value, chosen by the user. |
+| 10 | Batch size | **No micro-batches and no gradient accumulation: approved with the plan (§2.2, 2026-12-05; ADR 0004 A6). Still open: batch 1,024, mean loss, lr 1e-3 (recommended).** This is what effectively ran: AdamW's update barely changes when the loss is summed rather than averaged. Or another value, chosen by the user. |
 | 11 | Backtest values | Fee per side, latency, position sizing, streak length. The config refuses zeros unless the run is marked a diagnostic. **Fee decided 2026-12-12 (ADR 0003 A5):** Bybit spot, 0.1 % (10 bps) per side, taker on both legs, 20 bps a round trip; the spread is paid by filling at the ask and the bid, not added. **Still open:** latency, sizing, streak length. |
 | 12 | Trades source | Defer until a model needs traded volume. The order book archive has no trades; a second source would be needed. Traded volume and the aggressor side are among the strongest short-term signals, so this is the largest remaining source of information. Whether Bybit's public archive has spot trades for the whole period is unverified; checking it is a small task the developer can ask for. A new source means a new ADR and an ingest extension. |
 | 13 | Time base for features and labels (phase 3) | **Decided 2026-12-06: one fixed 200 ms grid for every day; the value at grid point `g` is the book after the last row with `ts ≤ g`.** Evidence: 87.5–99.9 % of 200 ms intervals contain a row on the sample days, while a 100 ms grid is only about half filled before 2026-03-19. The 100 ms data contains every 200 ms state, so the period is homogeneous and a window of N steps is always N × 200 ms. Rejected: per-message rows with time-only windows (a fixed row count would mean different durations), and restricting the period to one side of the switch. |
 | 14 | `norm_scope` (phase 3) | **Decided 2026-12-07: per kind.** The level block gets one mean/std pair for all prices and one for all sizes, for every price representation: a single shift and scale keeps the levels in order and the distances between them in proportion, whereas per column would shift each level to mean 0 and erase the ladder. Every auxiliary column gets its own pair. |
-| 15 | Zero or near-zero σ (phase 3) | **Decided 2026-12-08.** The level block (per kind) fails the stage on σ = 0 or a non-finite σ, which only broken data can cause. Each enabled auxiliary column is scaled by `max(std, sigma_floor[col])`, with a floor in its own unit (messages, ms, BTC, …), because auxiliary columns can legitimately be (nearly) constant: `update_count` with perfectly regular publication, `book_age_ms` with messages exactly on the grid. Config validation requires a floor for every enabled auxiliary column. A day on which a floor binds is recorded in its statistics and in the stage report. A floor rather than "set the column to 0", because it also covers a tiny non-zero σ. **Still open: the floor values**, which the developer sets from the phase-3 report: per column, the distribution of the 5-day rolling σ (the value the floor is compared with) next to the single-day σ, on **train days only**. **Floor values (2026-12-08, ADR 0002 A18):** for each model auxiliary column, 0.5 × its smallest 5-day rolling σ on train days, written into config as a number in phase 5. |
+| 15 | Zero or near-zero σ (phase 3) | **Decided 2026-12-08.** The level block (per kind) fails the stage on σ = 0 or a non-finite σ, which only broken data can cause. Each enabled auxiliary column is scaled by `max(std, sigma_floor[col])`, with a floor in its own unit (messages, ms, BTC, …), because auxiliary columns can legitimately be (nearly) constant: `update_count` with perfectly regular publication, `book_age_ms` with messages exactly on the grid. Config validation requires a floor for every enabled auxiliary column. A day on which a floor binds is recorded in its statistics and in the stage report. A floor rather than "set the column to 0", because it also covers a tiny non-zero σ. **Still open: the floor values**, which the developer sets from the phase-3 report: per column, the distribution of the 5-day rolling σ (the value the floor is compared with) next to the single-day σ, on **train days only**. **Floor values (2026-12-08, ADR 0002 A18):** for each model auxiliary column, 0.5 × its smallest 5-day rolling σ on train days, written into config as a number in phase 5. Values: `mid_return` 5.6·10⁻⁶, `obi_l1` 0.250, `obi_l10` 0.176, `net_ofi` 0.088 BTC, `absolute_ofi_sum` 0.078 BTC, `net_ofi_deep` 0.179 BTC (A19). |
 | 16 | Price and volume representation (phases 3, 6, 7) | **Replaced on 2026-12-07 by the developer's requirement (ADR 0002 B5–B6):** price `raw`, `ticks` or `bps`; volume `raw` or `log1p`; one representation per trained model, never combined. Absolute USD distance is not a separate option (it equals ticks under the z-score). The first version, a `lob_relative` bundle of relative prices, log sizes, returns and imbalances, is withdrawn because it changed several things at once. Which representation is used is decided by experiments E0–E4. |
-| 17 | Auxiliary features (phases 3, 6, 7) | **Replaced on 2026-12-07 by the developer's requirement (ADR 0002 B2–B4, B7):** `mid_return`, `obi_l1`, `obi_l10`, `net_ofi`, `absolute_ofi_sum`, `update_count` and `book_age_ms`, each optional. OFI is per message with the full Cont–Kukanov–Stoikov definition, computed before resampling. The auxiliary block bypasses the level convolutions and joins before the LSTM. Inclusion is decided by experiments E3 and E5–E9. **Narrowed on 2026-12-08 (ADR 0002 A16):** `update_count` and `book_age_ms` are diagnostics only; the model's auxiliary columns are `mid_return`, `obi_l1`, `obi_l10`, `net_ofi` and `absolute_ofi_sum`. **Extended on 2026-12-11 (decision 26):** plus `net_ofi_deep`. |
+| 17 | Auxiliary features (phases 3, 6, 7) | **Replaced on 2026-12-07 by the developer's requirement (ADR 0002 B2–B4, B7):** `mid_return`, `obi_l1`, `obi_l10`, `net_ofi`, `absolute_ofi_sum`, `update_count` and `book_age_ms`, each optional. OFI is per message with the full Cont–Kukanov–Stoikov definition, computed before resampling. The auxiliary block bypasses the level convolutions and joins before the LSTM. Inclusion is decided by experiments E3 and E5–E9 (now E3 and E5–E8, ADR 0002 A16 and C2). **Narrowed on 2026-12-08 (ADR 0002 A16):** `update_count` and `book_age_ms` are diagnostics only; the model's auxiliary columns are `mid_return`, `obi_l1`, `obi_l10`, `net_ofi` and `absolute_ofi_sum`. **Extended on 2026-12-11 (decision 26):** plus `net_ofi_deep`. |
 | 18 | Horizon candidates for the P4 evidence | **Decided 2026-12-08 (ADR 0003 A1): 5 s, 10 s, 30 s, 1 min, 2 min, 5 min, 10 min, 15 min.** Evidence on 12 train days: median \|r\| 0.16 bps at 5 s, 2.11 at 1 min, 8.46 at 15 min; exact zeros 47 % at 5 s; at most 1.1 % of samples lost at 15 min. Rejected: up to 1 h (2.3–4.5 % loss); short only (1–60 s). **Also decided (ADR 0003 A2, A4):** the evidence shows round-trip cost levels of 2, 5, 10 and 20 bps (reference lines only; decision 11 stays open), and the threshold is a fixed number in bps whose per-day class-balance spread the evidence shows; a volatility-scaled threshold is a later decision only if that spread calls for it. The developer picks one primary horizon and the threshold at the gate. |
 | 19 | Decision-point sampling (phase 5) | **Decided 2026-12-08 (ADR 0003 A3): training uses `stride` with a new seeded random offset per epoch; val, test and the backtest use every valid grid point.** Neighbouring decision points share 99 of 100 window rows and almost all of the horizon, so a fixed stride loses little per epoch, and the moving offset lets every point serve over the epochs. Evaluating every point matches a live system that decides every 200 ms. Rejected: a fixed stride everywhere, as in the original code. |
 | 20 | Window length and multi-scale input (phases 6–7) | **`W` = 100 now (decided); compare other lengths on val later, and consider a coarse second branch (for example 1 s aggregates over the last minutes) only after the single-scale model has a val result (recommended).** 20 s of history captures the fast order book signals but not the slower context (volatility regime, trend). Or keep the single 20 s window throughout. After the ablation, not during it: a second branch is an architectural change (ADR 0002 B7). **Updated 2026-12-12 (developer, ADR 0002 A20):** the only longer context considered is a longer window on the same 200 ms grid; a coarser grid and a multi-scale branch are dropped. Candidate: 5 minutes, `W` = 1500. `W` becomes a config value in phase 5; in phase 6, before E0, the training time of one run is measured with `W` = 100 and `W` = 1500, and the developer then sets the window of the ablation. Measured (train days, 2026-12-12): full-window share of usable grid points on the 452 train days: 99.97 % with `W` = 100 and 99.56 % with `W` = 1500 (200 ms regime 99.62 %, 100 ms regime 99.44 %); the worst day, 2026-04-26, keeps 99.59 % and 94.34 %. |
 | 21 | Publication-regime handling (phase 3) | **Finalised after the split dates (developer, 2026-12-07); the split dates were set on 2026-12-08.** The switch on 2026-03-19 doubles the message rate, so `update_count`, `absolute_ofi_sum` and `book_age_ms` may shift. The full-period diagnostic only documents the switch. The comparison that decides comes from **train days only**, which contain both regimes by design (decision 7), and the choice is judged on val. **Measure first (recommended):** the regime report shows each column before and after the switch, raw and normalised. Then choose per column: use it as is; express `update_count` as a share of the interval's publication capacity (1 message before the switch, 2 after); make 2026-03-19 … 03-23, whose statistics span the switch, warm-up again (about 1 % of days); or leave the column out. **Decided 2026-12-08 (ADR 0002 A17): no special handling.** The switch is a service restart at 06:59:30.958 UTC on 2026-03-19, so no grid interval spans it, and the model's inputs show no shift beyond ordinary day-to-day variation on train days. Warm-up again and capacity rescaling were chosen, then withdrawn once the two regime-dependent columns left the model inputs. |
 | 22 | Edge rule (phase 3) | **Decided 2026-12-08: drop the first grid point of every block, for every configuration.** Its interval may hold the block's first message, whose OFI is undefined, and its `mid_return` needs a point from another block. The same rule for all configurations keeps one sample set, which the paired comparison needs. Cost: one point per block, a few hundred in all. |
-| 23 | Feature storage (phases 3, 5) | **Decided 2026-12-08 (ADR 0002 A9).** One representation-independent, un-normalised grid cache of `.npy` memmaps: every grid point; `ts`, `block`, 20 prices as int32 ticks, 20 sizes as float32, `net_ofi`, `absolute_ofi_sum`, `update_count`, `book_age_ms`. 46 columns, about 47 GB. Mid, `mid_return`, OBI and every representation are computed when read, and the z-score uses per-day statistics computed in one pass for all representations. `.npy` rather than Parquet, because training reads random windows from about 37 GB of train days with 24 GB of memory. Rejected: one normalised cache per experiment (about 40 GB each). |
+| 23 | Feature storage (phases 3, 5) | **Decided 2026-12-08 (ADR 0002 A9).** One representation-independent, un-normalised grid cache of `.npy` memmaps: every grid point; `ts`, `block`, 20 prices as int32 ticks, 20 sizes as float32, `net_ofi`, `absolute_ofi_sum`, `update_count`, `book_age_ms`. 46 columns, about 47 GB (since decision 26: plus `net_ofi_deep`, 47 columns, about 83 MB a day, about 45 GiB). Mid, `mid_return`, OBI and every representation are computed when read, and the z-score uses per-day statistics computed in one pass for all representations. `.npy` rather than Parquet, because training reads random windows from about 37 GB of train days with 24 GB of memory. Rejected: one normalised cache per experiment (about 40 GB each). |
 | 24 | Ablation protocol (phase 7) | **Decided 2026-12-08 (ADR 0002 A14):** selection metric directional F1 on val, with log-loss, macro F1, MCC and the backtest reported; retention by paired per-day difference with a block-bootstrap interval over days whose lower bound must exceed a margin; 5 seeds per configuration; one primary horizon from the phase-4 gate; "selected" for E4+ = best of E0–E3, optional E3b. **Still open:** the margin, the confidence level and the block length. About 70 training runs in all; the time per run is measured first. With E8 and E9 dropped (A16): about 60 training runs. With the deep-OFI experiment E8 (decision 26, ADR 0002 C2, approved 2026-12-12): about 65. |
 | 25 | Reference architecture (phases 6–7) | **Decided 2026-12-08: restore the paper's temporal 4×1 convolutions** (checked against the paper, ADR 0002 A15). **25a, decided 2026-12-08:** also the paper's 16 filters in the convolution blocks and its three-branch Inception@32 (96 channels), instead of the code's 32 filters and four-branch 32-channel Inception. Training settings stay with decisions 9 and 10. |
-| 26 | Deep order flow (phases 3, 7) | **Decided 2026-12-11 (ADR 0002 A19):** one scalar auxiliary column, `net_ofi_deep`: per message, the Cont–Kukanov–Stoikov OFI of each level 1–9 (the best level excluded), summed without weights; per 200 ms grid interval, summed like `net_ofi`. One more float32 cache column (about 1 GB); the `features` stage is rebuilt once. Rank-based, as in Xu, Gould and Howison (2019): a best-price move re-indexes the deeper ranks and adds their whole size (6.9–8.2 % of grid steps on two train days). **Rejected by the developer:** further OBI variants and the vector-valued multi-level OFI. **Proposed (C2, C3):** ablation experiment E8 = E7 + `net_ofi_deep`, reference E7; feature-report evidence on its correlation with `net_ofi` and on the re-indexing share. **σ floor decided 2026-12-12: 0.179 BTC** (A18 rule, run `20261212T112445Z-dbe5fb`). |
+| 26 | Deep order flow (phases 3, 7) | **Decided 2026-12-11 (ADR 0002 A19):** one scalar auxiliary column, `net_ofi_deep`: per message, the Cont–Kukanov–Stoikov OFI of each level 1–9 (the best level excluded), summed without weights; per 200 ms grid interval, summed like `net_ofi`. One more float32 cache column (about 1 GB); the `features` stage is rebuilt once. Rank-based, as in Xu, Gould and Howison (2019): a best-price move re-indexes the deeper ranks and adds their whole size (6.9–8.2 % of grid steps on two train days). **Rejected by the developer:** further OBI variants and the vector-valued multi-level OFI. **Approved 2026-12-12 (C2, C3):** ablation experiment E8 = E7 + `net_ofi_deep`, reference E7; feature-report evidence on its correlation with `net_ofi` and on the re-indexing share. **σ floor decided 2026-12-12: 0.179 BTC** (A18 rule; confirmed on the clean run `20261212T120755Z-0554c0`). |
 | 27 | Calibration of the probabilities (phases 7, 8) | **Decided 2026-12-12 (ADR 0002 A21):** every evaluated model reports, per class, a reliability table and the expected calibration error, next to log-loss; not a selection metric. **Later, open:** a confidence cut-off for trading in the backtest (phase 8, chosen on val) and any recalibration. |
 
 ---
@@ -832,6 +847,6 @@ Recommendations are marked. Values are never chosen in code (`.claude/rules/conf
 | 6 | Phase 7: "trained once per feature set" | Superseded by the ablation sequence with seeds | Phase 7 table; decision 24 |
 | 7 | `evaluation-protocol.md`: significance from the across-day spread | The spread is not a formal test | Paired per-day comparison with a dependence-aware method (decision 24); the spread stays as a stability measure |
 | 8 | Phase 6 paper check "record as open finding" | An unresolved architecture question would change the reference mid-sequence | Decision 25, resolved before E0 |
-| 9 | Decision 20 (multi-scale branch) | Would add architecture during the representation study | Deferred until after the ablation |
+| 9 | Decision 20 (multi-scale branch) | Would add architecture during the representation study | Dropped 2026-12-12 (ADR 0002 A20); the only longer context is a longer window on the 200 ms grid |
 | 10 | One `sigma_floor` for every column | A single value applies to columns in different units, can make USD distance and ticks differ, and hides a broken book | Decision 15: no floor on the level block (σ = 0 fails), a per-column floor for auxiliary columns, binding days recorded |
 | History still holds 66 MB of artifacts | Slow clones | Accept, or the user explicitly asks for a history rewrite (never done unasked) |

@@ -12,7 +12,8 @@ Status markers:
 - **proposed**: a suggestion that is not part of the plan until the developer accepts it.
 
 The decisions behind the feature pipeline and the experiments are recorded in
-`adr/0002-feature-representation-and-ablation.md`.
+`adr/0002-feature-representation-and-ablation.md`, those behind the labels and the fee in
+`adr/0003-labels-decision-points-and-threshold-evidence.md`.
 
 ## Glossary
 
@@ -28,7 +29,7 @@ Short definitions; the sections below give the details. Units in brackets.
 | size | The base-asset quantity resting at one level [BTC]. |
 | tick | The smallest price step: 0.1 $ throughout the data. |
 | spread | `ask_0_price − bid_0_price`; almost always one tick here. |
-| mid | `(bid_0_price + ask_0_price) / 2`, raw Float64. Labels come from it. |
+| mid | `(bid_0_price + ask_0_price) / 2`, raw Float64. Labels come from it, computed exactly in integer half-ticks (`ask_0 + bid_0`). |
 | message | One Bybit update of the book (snapshot or delta). The store keeps one row per message: the top 10 levels after applying it. |
 | `ts` | Bybit's push time of a message, UTC, in milliseconds. The only clock; never a model input. |
 | publication regime | How often Bybit pushes: every ~200 ms before 2026-03-19, every ~100 ms from then on. Quiet intervals are skipped. |
@@ -80,7 +81,7 @@ Short definitions; the sections below give the details. Units in brackets.
 | price representation | What a price column means: `raw` (the price), `ticks` (signed distance from the mid in ticks) or `bps` (signed distance from the mid in basis points). |
 | volume representation | What a size column means: `raw` (BTC) or `log1p` (`log(1 + size)`). |
 | bps (basis point) | 0.01 % = 10⁻⁴. |
-| window `W` | The input history of a sample: the last 100 grid points (20 s). |
+| window `W` | The input history of a sample: `W` = 100 grid points (20 s) now; `W` = 1500 (5 min) is the candidate, set before E0 from the phase-6 timing (decision 20, ADR 0002 A20). |
 
 **Normalisation**
 
@@ -98,9 +99,9 @@ Short definitions; the sections below give the details. Units in brackets.
 
 | Term | Meaning |
 |---|---|
-| horizon `H` | How far ahead the label looks (a duration, for example 30 s). |
-| forward return `r` | `mid(t + H) / mid(t) − 1`. |
-| threshold | Size of `r` below which the label is FLAT. |
+| horizon `H` | How far ahead the label looks: 600 s (10 min, 3,000 grid steps), set at the phase-4 gate (ADR 0003 A6). |
+| forward return `r` | `mid(t + H) / mid(t) − 1`, computed exactly from the level-0 ticks. |
+| threshold | Size of `r` up to which the label is FLAT (strict: \|r\| equal to the threshold is FLAT): 20 bps, the round-trip fee (ADR 0003 A5, A6). |
 | UP / FLAT / DOWN | The three classes. |
 | decision point `t` | A grid point at which the model predicts. |
 | stride | Which decision points become samples: every 5th in training, every one in evaluation (decision 19). |
@@ -112,12 +113,14 @@ Short definitions; the sections below give the details. Units in brackets.
 | Term | Meaning |
 |---|---|
 | baseline | A trivial predictor (`majority`, `stratified`, `persistence`, `imbalance_l1`) that DeepLOB must beat. |
-| E0 … E7 | The ablation sequence: one input change at a time (section 9.1). |
+| E0 … E8 | The ablation sequence: one input change at a time; E8 adds `net_ofi_deep` (section 9.1). |
 | R1 | Experiment: train on both regimes or on the 100 ms regime only. |
 | σ floor | (see Normalisation) For each model auxiliary column, half of its smallest train rolling σ; never binds on train. |
 | directional F1 | Mean of the UP and DOWN F1 scores; the selection metric (decision 24). |
 | block bootstrap | Resampling whole runs of days to get a confidence interval that respects dependence between days. |
 | seed | The number that fixes random initialisation and shuffling; 5 per configuration. |
+| fee | Bybit spot taker fee, 0.1 % per side, 20 bps a round trip (ADR 0003 A5). |
+| calibration | Whether predicted probabilities match observed frequencies: a reliability table and the expected calibration error per class (decision 27, ADR 0002 A21). |
 
 ## 0. The question
 
@@ -289,6 +292,8 @@ Required before any of them is used as a model input:
    - The model's inputs (`mid_return`, both OBIs, `net_ofi`, `absolute_ofi_sum`, ticks, sizes) show
      no shift beyond ordinary day-to-day variation, so nothing is rescaled and no day is made warm-up
      again.
+   - `net_ofi_deep` was added later (decision 26); the same check on 2026-12-12 shows no shift
+     either (mean shift within ±0.01σ on 2026-03-17 … 03-23, ADR 0002 A17).
 
 ## 4. Inputs to DeepLOB (cache and statistics built in phase 3; applied when read, phase 5)
 
@@ -327,15 +332,16 @@ the price columns and of the size columns does.
 - `log1p`: `log(1 + size)`, which compresses the long tail. The level-0 median is about 1.2 BTC and
   the level-9 median about 0.013 BTC.
 
-### 4.2 Auxiliary block: `K` columns, each optional (required as options)
+### 4.2 Auxiliary block: `K` columns (K ≤ 6), each optional (required as options)
 
 | Column | Definition | Source |
 |---|---|---|
 | `mid_return` | `mid[t] / mid[t−1] − 1` between neighbouring grid points of one block, from raw Float64 mid | grid |
 | `obi_l1` | `(bid_0_size − ask_0_size) / (bid_0_size + ask_0_size)` | as-of state |
 | `obi_l10` | the same with sizes summed over levels 0–9 | as-of state |
-| `net_ofi`, `absolute_ofi_sum` | section 3.4 | per-message rows |
+| `net_ofi`, `absolute_ofi_sum`, `net_ofi_deep` | section 3.4 | per-message rows |
 
+- `update_count` and `book_age_ms` are refused as model inputs (decision 21).
 - **Why `mid_return` is needed with `ticks` or `bps`:** relative prices remove the price level. If mid
   goes 60,000 → 60,010 → 60,020 and the ask stays 1 $ above it, the level block is identical at the
   three points although the market rose 20 $. `mid_return` puts that movement back.
@@ -361,11 +367,13 @@ the price columns and of the size columns does.
   perfectly regular publication or `book_age_ms` with messages exactly on the grid. It is scaled by
   `max(std, sigma_floor[col])` (not added: the floor only replaces a smaller std). The floor is half
   of the column's smallest 5-day rolling std on train days (decided 2026-12-08), so it never binds
-  on train. On the full-period run (train days) this gives `mid_return` 5.6·10⁻⁶, `obi_l1` 0.250, `obi_l10` 0.176, `net_ofi` 0.088 BTC and `absolute_ofi_sum` 0.078 BTC. The floors are chosen from **train
+  on train. On the full-period run (train days) this gives `mid_return` 5.6·10⁻⁶, `obi_l1` 0.250, `obi_l10` 0.176, `net_ofi` 0.088 BTC, `absolute_ofi_sum` 0.078 BTC and `net_ofi_deep` 0.179 BTC (decided
+  2026-12-12, ADR 0002 A18–A19). The floors are chosen from **train
   days only**, so no val or test information enters the normalisation. A day on which a floor binds is
   recorded, not hidden.
 - **Storage (decided, decision 23).** Stored per day: one un-normalised, representation-independent
-  grid in `.npy` files, 47 columns, about 48 GB in all. It holds `ts`, the block id, 20 prices as
+  grid in `.npy` files, 47 columns (schema version 2), about 192 bytes per point, 83 MB a day,
+  about 45 GiB (48 GB) in all. It holds `ts`, the block id, 20 prices as
   integer ticks, 20 sizes, `net_ofi`, `absolute_ofi_sum`, `net_ofi_deep` (decision 26),
   `update_count` and `book_age_ms`.
   - Computed when samples are read: the mid (from the level-0 ticks, exactly the raw mid that the
@@ -380,26 +388,38 @@ Kept from the original: pooled statistics from the previous `k` days, `k = 5`.
 Not used yet: trades. Traded volume and the aggressor side are among the strongest short-term
 signals, but the order book archive has none; a trades source is decision 12.
 
-## 5. Label (phase 4)
+## 5. Label (built, phase 4)
 
 For each decision time `t`:
 
 ```
-r = mid(t + H) / mid(t) − 1          raw Float64 mid, never features
-UP if r > +threshold, DOWN if r < −threshold, FLAT otherwise
+r = mid(t + H) / mid(t) − 1          raw mid, never features
+UP if r > +threshold, DOWN if r < −threshold, FLAT otherwise (strict: |r| = threshold is FLAT)
 ```
 
-- Example: mid(12:00:00) = 60,000.00, H = 30 s, mid(12:00:30) = 60,003.00 → r = +0.5 bps
-  (1 bps = 0.01 %). Threshold 0.3 bps → UP; threshold 1 bps → FLAT.
-- No label if `t + H` falls outside `t`'s block (gap, segment change, end of day).
-- `H` and the threshold are **open**. They are set by the developer from evidence measured on train
-  days only: the distribution of `|r|`, the class balance per candidate threshold, and costs in the
-  same unit.
-- Measured scale (sample days): median `|r|` 0.5–2.1 bps at 10 s, 1.9–5.6 bps at 60 s; spread about
-  0.01 bps; trading fees are typically of the order of 10 bps per side (exact value: decision 11).
-  **Decided (decision 18, ADR 0003 A1):** the evidence covers 5 s, 10 s, 30 s, 1, 2, 5, 10 and
-  15 min, because short horizons move less than the fee; it shows round-trip cost levels of 2, 5,
-  10 and 20 bps, and the threshold is a fixed number in bps (ADR 0003 A2, A4).
+- **Computed exactly:** `mid2 = ask_0 + bid_0` in integer ticks (twice the mid),
+  `d = mid2[t+H] − mid2[t]`, and `r > θ` is evaluated as `d × 10⁴ > θ_bps × mid2[t]`. The label
+  function refuses float input, so a normalised array cannot reach it (ADR 0003 C7).
+- **Decided (phase-4 gate, 2026-12-12, ADR 0003 A6): H = 600 s (3,000 grid steps), threshold
+  20 bps.** Example: mid(12:00:00) = 60,000.00; mid(12:10:00) = 60,150.00 → r = +25 bps → UP;
+  60,090.00 → +15 bps → FLAT; 60,120.00 → exactly +20 bps → FLAT (1 bps = 0.01 %).
+- **Why 20 bps:** it is the round-trip fee (Bybit spot taker, 0.1 % per side, ADR 0003 A5), so UP
+  means "buying now and selling at the horizon clears the fee" (before latency). The spread adds
+  only about 0.01 bps.
+- No label (−1) unless `t` is usable and `t + H` lies in the same continuous run of `t`'s block and
+  in the same UTC day (gap, segment change, end of day). 99.1 % of usable grid points have a label
+  at 10 minutes.
+- **Train classes:** 8.5 % DOWN, 83.1 % FLAT, 8.4 % UP (100 ms regime 8.0 / 84.2 / 7.7 %); the
+  daily FLAT share spans 61–99 % (q05–q95).
+- **Evidence (decision 18, ADR 0003 A1–A4):** the `label_report` stage, train days only, covers
+  5 s, 10 s, 30 s, 1, 2, 5, 10 and 15 min, candidate thresholds 0–20 bps and round-trip cost levels
+  of 2, 5, 10 and 20 bps; the threshold is a fixed number in bps. Measured on 12 train days: median
+  `|r|` 0.60 bps at 10 s, 2.11 at 1 min, 6.84 at 10 min.
+- **Stored:** `cache/labels/<key>/date=D/y.npy` (int8: DOWN 0, FLAT 1, UP 2, none −1) and one
+  `meta.json`, apart from the feature cache. `hft run` runs
+  `features → feature_report → label_report → labels`.
+- The horizon and the threshold stay fixed through the ablation; they may be revisited with the
+  selected configuration afterwards (ADR 0002 C4).
 
 Kept from the original: three classes by a threshold on the forward return.
 
@@ -437,16 +457,19 @@ Kept from the original: three classes by a threshold on the forward return.
 
 **One sample** consists of:
 - input: the last `W = 100` grid points before and including `t`, i.e. 20 s of history: a 100 × 40
-  level block (**decided**) and, if configured, a 100 × K auxiliary block (section 4.2). 100 is the paper's value, not a measured one; other lengths and a coarse
-  second input covering several minutes are compared on val later (**proposed**, decision 20);
+  level block (**decided**) and, if configured, a 100 × K auxiliary block (section 4.2). `W` = 100
+  is the paper's value. A 5-minute window (`W` = 1500) is the candidate: in phase 6, before E0, one
+  run is timed with each, and the developer sets the window for the whole ablation (decision 20,
+  ADR 0002 A20). A coarser grid and a multi-scale second input are dropped;
 - target: the label at `t` (section 5);
 - the timestamp `t`, which travels with the prediction.
 
 **Valid sample:** the window `[t − 20 s, t]` and the horizon `[t, t + H]` lie in one block. Example
-with H = 30 s: a sample at 12:00:20 needs continuous data from 12:00:00 to 12:00:50. A 5 s outage at
-12:00:35 removes it, because its label would span a period with unknown prices.
-Windows and horizons also stay inside one UTC day (**decided**, decision 6): the loss is about
-0.09 % of samples for 20 s + 60 s, and one day's statistics apply to the whole sample.
+with H = 10 min: a sample at 12:00:20 needs continuous data from 12:00:00 to 12:10:20. A 5 s outage
+at 12:05:00 removes it, because its label would span a period with unknown prices.
+Windows and horizons also stay inside one UTC day (**decided**, decision 6): the loss is
+(window + horizon) / 1 day, about 0.7 % for 20 s + 10 min and about 1 % for 5 min + 10 min, and one
+day's statistics apply to the whole sample.
 
 **Decision points and stride.** Any valid grid point can be a decision point `t`. The stride says
 which of them become samples:
@@ -477,8 +500,9 @@ same samples, and are scored with exactly the same metrics.
 | `imbalance_l1` | level-1 imbalance above / below two cut-offs | choose the cut-offs on val | the model knows more than the single best-known order book signal |
 | **DeepLOB** | the paper's architecture (decision 25): three convolution blocks, each a spatial convolution (1×2 stride 1×2, 1×2 stride 1×2, 1×10) followed by two temporal 4×1 convolutions, then Inception and an LSTM (64) → 3 classes; float32 on MPS or CPU; optional auxiliary input before the LSTM (below) | gradient descent on train | the result of the thesis |
 
-Why the baselines matter: if 70 % of the samples are FLAT, `majority` scores 70 % accuracy without
-looking at the data, so a DeepLOB at 71 % has learned almost nothing. A model that does not beat
+Why the baselines matter: 83 % of the train labels are FLAT, so `majority` scores 83 % accuracy
+without looking at the data; accuracy is therefore meaningless here, and the selection metric is
+directional F1. A model that does not beat
 `persistence` and `imbalance_l1` on val has no result worth reporting.
 
 **Auxiliary input (required).** The level block goes through the convolutions and Inception
@@ -492,11 +516,11 @@ auxiliary block (100 × K) ─────────────────�
 ```
 
 - **Alignment:** row `j` of the auxiliary block belongs to the same grid point as row `j` of the level
-  block. The convolution and Inception stack must keep the time length at 100, which a test asserts.
+  block. The convolution and Inception stack must keep the time length at `W`, which a test asserts.
   The paper's 4×1 temporal convolutions with "same" padding keep it too. Their padding mixes
   neighbouring steps, but only steps inside the window, so nothing after `t` is seen.
 - With `K = 0` the network is exactly the original. With `K > 0` only the LSTM input width grows: by
-  `4 × 64 × K` weights (for example 1,280 for `K = 5`), which is recorded with each run.
+  `4 × 64 × K` weights (1,536 for the maximum `K = 6`), which is recorded with each run.
 - One configured implementation, not one copy per experiment.
 
 **Reference architecture (decided, decision 25; ADR 0002 A15).** The check against the paper on
@@ -537,8 +561,10 @@ One change per step, so that every difference can be attributed:
 | E5 | selected | `log1p` | + `obi_l1`, `obi_l10` | E4 |
 | E6 | selected | `log1p` | + `net_ofi` | E5 |
 | E7 | selected | `log1p` | + `absolute_ofi_sum` | E6 |
+| E8 | selected | `log1p` | + `net_ofi_deep` | E7 |
 
-`update_count` and `book_age_ms` are never added: they are diagnostics only (decision 21).
+`update_count` and `book_age_ms` are never added: they are diagnostics only (decision 21). The
+former E8 and E9 (those two columns) stay dropped; the number E8 is reused (ADR 0002 C2).
 
 - "raw" means before the causal z-score; every variant is z-scored the same way.
 - E3 tests `mid_return` on the better relative representation even if `raw` wins E0–E2, because that
@@ -549,7 +575,8 @@ One change per step, so that every difference can be attributed:
   sequence can miss interactions.
 - Held equal across experiments:
   - architecture (decision 25);
-  - splits, horizon, threshold, window, strides and normalisation;
+  - splits, horizon, threshold, window (set before E0 from the phase-6 timing), strides and
+    normalisation;
   - optimizer, learning rate, batch size, early stopping and training budget;
   - seeds and metrics.
 
@@ -561,11 +588,13 @@ One change per step, so that every difference can be attributed:
     against the reference must have a block-bootstrap confidence interval over days whose lower bound
     exceeds a margin. The margin, the confidence level and the block length are open values.
   - **Seeds:** 5 per configuration.
-  - **Horizon:** a single primary horizon from the phase-4 gate.
+  - **Horizon and threshold:** 10 minutes and 20 bps from the phase-4 gate (ADR 0003 A6), fixed
+    through the ablation.
   - **"Selected" for E4+:** the best of E0–E3. Optional E3b (`raw` + `mid_return`) if `raw` wins
     E0–E2.
-  - **Scale:** about 60 training runs in all (E8 and E9 dropped). The time per run is measured first, and the developer
-    starts the long runs.
+  - **Scale:** about 65 training runs in all (the former E8 and E9 dropped; the new E8 = E7 +
+    `net_ofi_deep`, ADR 0002 C2). The time per run is measured first, and the developer starts the
+    long runs.
 - **Caveat:** about ten sequential choices on one val split make the winner's val score optimistic.
   Every experiment is reported, and only the frozen final configuration is scored on test.
 
@@ -575,6 +604,10 @@ One change per step, so that every difference can be attributed:
   Predictions are matched to prices by timestamp, never by position.
 - Per split and per day (then mean ± std over days): class distribution, confusion matrix, per-class
   precision / recall / F1, macro F1, directional F1 (mean of UP and DOWN F1), MCC, log-loss.
+  Accuracy is not a criterion: FLAT is 83 % of the train labels.
+- Calibration (decision 27, ADR 0002 A21): per split and per class, a reliability table (count, mean
+  predicted probability and observed frequency per bin) and the expected calibration error, also per
+  regime where a split contains both; reported next to log-loss, not a selection metric.
 - All five predictors in the same table, and one DeepLOB row per experiment.
 - Per publication regime (before / after 2026-03-19) where a split contains both.
 - Samples overlap, so the number of samples says nothing about significance. The spread across days
@@ -596,7 +629,11 @@ Kept from the original: the metric set, the confusion matrix, the prediction exp
   on daily net returns, and buy-and-hold over the same period. A strategy profitable only gross is
   reported as unprofitable.
 - Sanity check: shuffled predictions must land near the cost line.
-- Open: fee, latency, sizing (decision 11); short selling on spot requires margin.
+- Fee decided: Bybit spot taker, 0.1 % per side, 20 bps a round trip; the spread is paid by filling
+  at the ask and the bid, not added (ADR 0003 A5).
+- Open: latency, sizing, streak length (decision 11); short selling on spot requires margin.
+- Later: a confidence cut-off for trading, only if calibration shows usable probabilities
+  (ADR 0002 A21).
 
 Kept from the original: the consecutive-signal entry and exit rule.
 

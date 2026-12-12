@@ -19,10 +19,11 @@ Legend: unmarked = met by the design · **⚠** = met with a named shortfall · 
 - R2. Rerun only what the change affects; a model tweak does not rebuild features. → stage cache keyed
   by config + inputs
 - R3. See inside a stage, not just its output: intermediate arrays, the fitted statistics, the label
-  distribution. → `keep_intermediates`, stages are plain functions
+  distribution. → stage artifacts under `cache/<stage>/<key>/`, stages are plain functions
 - R4. Look at data and results interactively, with plots next to the code that drew them. → notebooks
   as viewers over finished runs and `hft.*` functions
-- R5. Compare two runs: what differed in config, what differed in metrics. → `hft runs diff`, MLflow
+- R5. Compare two runs: what differed in config, what differed in metrics. → `hft runs diff`; MLflow deferred
+  (decision 5)
 - R6. Try a throwaway idea without it looking like a result. → scratch area; `provisional` flag in the
   manifest
 - R7. Know within seconds that a config is wrong, not after an hour. → full config validation before
@@ -36,17 +37,19 @@ Legend: unmarked = met by the design · **⚠** = met with a named shortfall · 
 
 - O1. Start a full run with one command and walk away. → `hft run`
 - O2. See progress, rate and ETA while it runs. → progress reporting in the stage context
-- O3. Know when it finished or failed without watching the terminal. → OS notification, exit code
+- O3. Know when it finished or failed without watching the terminal. → OS notification, exit code.
+  **⚠** the OS notification is deferred (plan §2.3); reopen when a training run exceeds about an hour
 - O4. Know at which stage it failed and why. → per-stage status and error summary in the manifest
 - O5. Continue a training run after a crash, a closed lid or a reboot. → periodic checkpoints,
   `--resume`. **⚠** resumed training is equivalent, not bit-identical, to an uninterrupted run
 - O6. Rerun the same command safely. → idempotent stages; a cache hit does no work
 - O7. Never be left with a half-written file that looks complete. → temp directory + rename
 - O8. A failed run never replaces the last good one. → `runs/latest` moves only on success
-- O9. Two heavy jobs do not fight for memory. → run lock
+- O9. Two heavy jobs do not fight for memory. → run lock. **⚠** deferred (plan §2.3); reopen when
+  two heavy jobs collide
 - O10. The machine stays awake for the duration. → `caffeinate` in the documented command
 - O11. Disk use stays visible and reclaimable. → `hft runs gc` lists unreferenced caches and runs with
-  sizes
+  sizes. **⚠** deferred (plan §2.3); reopen when the disk fills
 
 ## 3. As reviewer — trusting a number later
 
@@ -72,8 +75,8 @@ Legend: unmarked = met by the design · **⚠** = met with a named shortfall · 
   synthetic factories
 - D2. Interactive use and full runs share one code path per stage. → one stage function behind CLI,
   `hft run`, notebooks and tests
-- D3. Results are readable by a program. → stable JSON files (`manifest.json`, `metrics.json`,
-  `summary.json`); nobody parses log text
+- D3. Results are readable by a program. → stable JSON files (`manifest.json`, `metrics.json`);
+  nobody parses log text
 - D4. Editing code during a long run does not change that run. → stages run in one process with code
   imported at start. **⚠** a multi-process sweep started from a dirty tree is not protected; launch
   sweeps from a clean commit (a `git worktree` if work continues meanwhile)
@@ -113,11 +116,11 @@ under which the decision should be reopened.
 | **Orchestrator** (Airflow, Dagster, Prefect) | They schedule and monitor recurring jobs across machines; here a person starts each run by hand on one machine | Runs must happen on a schedule or on more than one machine |
 | **Pipeline/data-versioning tool** (DVC, Kedro) | The stage runner covers caching and provenance for a fixed stage order in little code | The stage graph branches, or hand-written cache keys start causing stale results |
 | **Notebook as pipeline** (papermill, executing `.ipynb`) | A notebook has no stable log, hidden state between cells, poor diffs, and invites a second code path | Never for official runs; notebooks stay viewers |
-| **Experiment server / model registry** | A local MLflow file store answers "which run was best" for one user | More than one person, or models are deployed |
+| **Experiment server / model registry** | `hft runs list/show/diff` over the run directories answers "which run was best" for one user | More than one person, or models are deployed |
 | **CI/CD** | No one to protect `main` from; hooks and the smoke config give the feedback | A second contributor, or a remote that others pull from |
 | **Scheduler / daemon** | Nothing runs unattended on a calendar | Live data collection or daily retraining starts |
-| **Web dashboard** | MLflow UI and generated HTML reports cover viewing | A non-technical reader needs access |
-| **Live trading or live feed** | Research phase; replay proves batch/online parity | A model passes the final test protocol and the user decides to go live |
+| **Web dashboard** | Generated HTML reports and viewer notebooks cover viewing | A non-technical reader needs access |
+| **Live trading or live feed** | Research phase; replay proves batch/online parity (`hft replay` deferred, plan §2.3) | A model passes the final test protocol and the user decides to go live |
 
 **Why not notebooks for the pipeline, in one place.** A notebook run leaves no log, no record of which
 cells ran in which order, no config snapshot and no exit status; it cannot be resumed, cached or
@@ -126,12 +129,14 @@ O4–O6, R2, R5, D1). What notebooks are good at — looking at things — is ke
 
 ## 8. The shape that follows
 
-- A Python package with a CLI: one subcommand per stage, plus `run` to chain them.
+- A Python package with a CLI: `run` chains the stages and `--from/--to` runs one stage or a
+  section; `ingest` and `runs` are separate subcommands.
 - A stage runner that owns config validation, cache keys, logging, atomic output and the manifest.
 - A run directory per run holding everything needed to explain it, and machine-readable results.
 - Shared, content-keyed caches for expensive data stages.
 - Configuration files for every value; nothing hard-coded.
 - Notebooks as viewers over runs.
-- Local MLflow as the index for comparison.
+- `hft runs list/show/diff` over JSON run records as the index for comparison (MLflow deferred,
+  decision 5).
 
 Details: `.claude/skills/pipeline/SKILL.md`.

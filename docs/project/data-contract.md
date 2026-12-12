@@ -7,9 +7,13 @@ One loader serves every model. A model declares what it needs (`DataSpec`); it n
 ```
 lob/bybit-spot-BTCUSDT/YYYY-MM-DD.parquet       one file per UTC day; the immutable input
 lob/bybit-spot-BTCUSDT/_manifest/YYYY-MM-DD.json per-day record: source, raw sha256, checks, status
-cache/features/<key>/date=YYYY-MM-DD/{ts,block,price,size,net_ofi,absolute_ofi_sum,net_ofi_deep,update_count,book_age_ms}.npy, meta.json
+cache/features/<key>/meta.json, _stage.json
+cache/features/<key>/date=YYYY-MM-DD/{ts,block,price,size,net_ofi,absolute_ofi_sum,net_ofi_deep,update_count,book_age_ms}.npy
 cache/features/<key>/stats/YYYY-MM-DD.json       per-day sufficient statistics, every representation
-cache/labels/<key>/date=YYYY-MM-DD/y.npy, meta.json   separate cache: a label change does not rebuild features
+cache/features/<key>/diag/YYYY-MM-DD.json        per-day descriptive diagnostics
+cache/feature_report/<key>/report.{json,md}      σ and regime evidence, train days only
+cache/label_report/<key>/report.{json,md}        horizon and threshold evidence, train days only
+cache/labels/<key>/meta.json; date=YYYY-MM-DD/y.npy   separate cache: a label change does not rebuild features
 runs/<run_id>/                                   one directory per run (pipeline or ingest)
 scratch/                                         ad-hoc output from notebooks; never read by the pipeline
 ```
@@ -19,7 +23,7 @@ scratch/                                         ad-hoc output from notebooks; n
   deleted. The day files are therefore the input of record; rebuilding one needs a new download.
 - Everything else is a cache that can be deleted and rebuilt.
 - `<key>` is the runner's stage key (`src/hft/runner/cache.py`): a hash of the stage's config
-  section, the upstream keys or input day identities, and the stage's source code. Changing any of
+  sections, the upstream keys or input day identities, and the stage's source code. Changing any of
   them creates a new directory; nothing is overwritten.
 - A day's input identity is its raw sha256, Parquet size and converting run, all from the manifest.
   It is part of the `features` key, and it is written to the run's `manifest.json` (`inputs`) and to
@@ -145,10 +149,12 @@ publication regime.
 - Inside a block, an interval with no message is an observation. Bybit skips an interval only when
   the book did not change, so the count is 0, the OFI sums are 0 and the age grows.
 - A grid point outside a block, or the first of a block (decision 22), has block −1. Its aggregates
-  are never used and never stand in as zeros.
+  are never used and never stand in as zeros (stored as NaN for the OFI columns and −1 for
+  `update_count` and `book_age_ms`).
 - Comparability across the 2026-03-19 publication switch (about 1 message per interval before it,
   about 2 after) was measured on train days. Only `update_count` and `book_age_ms` shift, and
-  both are diagnostics only (decision 21, ADR 0002 A16–A17).
+  both are diagnostics only (decision 21, ADR 0002 A16–A17). `net_ofi_deep`, added later, shows
+  no shift either (checked 2026-12-12, ADR 0002 A17).
 
 **Full period as ingested (2026-12-06; per-day manifests):**
 - 583 of 583 days verified, 22.3 GB.
@@ -162,7 +168,7 @@ publication regime.
 
 ## Gaps
 
-Continuity information lives in three places:
+Continuity information lives in four places:
 
 | What | Where | Meaning |
 |---|---|---|
@@ -190,7 +196,7 @@ day with the same idea (`ingest.gap_max_s`, 2 s). Over the full period 218 steps
   2026-12-08).
 - No forward-fill or interpolation across gaps.
 
-## Loader API (`hft.data.loader`)
+## Loader API (target design, phase 5; `days` exists as `hft.datasets.splits.days`)
 
 ```python
 class LobLoader:
@@ -246,8 +252,9 @@ from the first grid point at or after the day's first `ts` to the last one at or
 
 - 47 columns, about 192 bytes per point: about 83 MB a day and 48 GB for the 583 days. A size check
   against free disk runs before building.
-- `meta.json` names the columns of `price` and `size` in order, the tick, `grid_ms`, `depth`, the gap
-  threshold and the schema version.
+- `meta.json` holds the schema version (2), the cache columns, the `price` and `size` column names in
+  order, the auxiliary column order, the tick and ticks per unit, `grid_ms`, `depth`, the gap
+  threshold (`gap_max_ms`) and the list of days.
 - Nothing in the cache is normalised or representation-specific.
 - **Not stored; computed when read**, by one pure function in `hft.features.represent`:
   - mid = `(ask_0 + bid_0) × tick / 2` from the level-0 ticks. It is exact, in half-ticks, and is the
@@ -274,14 +281,16 @@ The labels are `y.npy` int8 in the separate `labels/` cache, where `-1` means no
   `W` windows; the stride only decides which points become decision points. With decision 19, train
   uses a new seeded offset per epoch and val, test and the backtest use every valid point.
 - The arrays stay memmaps; the whole array is never moved to the device. The train days (about
-  37 GB) exceed the 24 GB of memory, so random windows are read from disk. Throughput is measured in
-  phase 5 before any optimisation; Parquet or a day-shuffle is considered only if the disk turns out
+  37 GB) exceed the 24 GB of memory, so random windows are read from disk. Data-path throughput is
+  measured in phase 5 before any optimisation; training time per run is measured in phase 6 before
+  E0 (ADR 0002 A20); Parquet or a day-shuffle is considered only if the disk turns out
   to be the bottleneck.
 
 ## Input representation
 
 A configuration is the triple `(price, volume, aux)` (ADR 0002). E0 = (`raw`, `raw`, none) is the
-DeepLOB paper's input. The level block always has the decision-8 layout `[ask_p, ask_s, bid_p,
+DeepLOB paper's input when `W` = 100; with `W` = 1500 it is the paper's network on a longer window
+(ADR 0002 A20). The level block always has the decision-8 layout `[ask_p, ask_s, bid_p,
 bid_s]` × levels; only the meaning of its values changes.
 
 | `price` | Value per price column | Note |
@@ -325,7 +334,8 @@ statistics for the feature report, but are never model inputs (ADR 0002 A16).
 - Zero or near-zero std (decision 15, 2026-12-08):
   - the level block fails the stage on σ = 0 or a non-finite σ;
   - an auxiliary column is scaled by `max(std, sigma_floor[col])`, with a per-column floor in its own
-    unit, and each day on which the floor binds is recorded in the statistics;
+    unit. The floors are applied when samples are read (phase 5, `hft.features.normalize.zscore`);
+    each day on which a floor binds is recorded in that run's record;
   - the floor values are chosen from train days only.
 - Days without `k` prior days are warm-up: they provide statistics, never samples.
 - Per-day sufficient statistics (count, mean, M2) over the day's usable grid points are computed in
@@ -362,15 +372,15 @@ statistics for the feature report, but are never model inputs (ADR 0002 A16).
 
 ## Batch/online parity
 
-`hft replay` feeds historical snapshots one by one through the online feature code and asserts the
-output equals the batch feature cache. This is the serving path; a live feed can be attached to the
-same interface later. **DECISION:** live websocket ingestion is out of scope until the user asks.
+Deferred (`implementation-plan.md` §2.3): `hft replay`, which would check batch/online parity, is
+built only if a live feed is decided on. Live websocket ingestion is out of scope until the user
+asks.
 
 ## Checklist for any change to data code
 
 - [ ] No pandas/cuDF import; lazy scan; at most one day collected at a time
 - [ ] `ts` is the only clock used
-- [ ] New feature has a perturbation test in `tests/invariants/`
+- [ ] New feature has a perturbation test in `tests/test_causality.py`
 - [ ] OFI and aggregates: price-level changes, empty intervals and block boundaries tested
 - [ ] Gaps respected (mask used, nothing filled)
 - [ ] Cache key (the runner's stage key) changes when behaviour changes

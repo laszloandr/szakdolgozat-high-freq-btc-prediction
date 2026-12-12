@@ -1,3 +1,6 @@
+> **Outdated (original thesis notes at `490027e`).** Not a description of the current pipeline; see
+> `README.md`, `docs/project/` and ADR 0002 A15. Checked or deleted in phase 10.
+
 ## DeepLOB architecture — what each block does and why I built it this way
 
 ### 1. CNN block – “compress and clean” the raw LOB slice

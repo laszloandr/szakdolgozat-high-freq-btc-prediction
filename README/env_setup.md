@@ -1,3 +1,6 @@
+> **Outdated (original thesis notes at `490027e`).** Not a description of the current pipeline; see
+> `README.md`, `docs/project/` and ADR 0002 A15. Checked or deleted in phase 10.
+
 ## ⚙️ Environment setup – run the whole DeepLOB stack locally
 
 > Follow these steps once and you can execute every script **and** the  
