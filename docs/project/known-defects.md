@@ -16,7 +16,7 @@ and this list had missed. The Phase column refers to `implementation-plan.md` §
 | D2 | Labels computed from z-scored prices | critical | 4 | done (phase 4: `hft.labels.forward` takes integer half-ticks and block ids only; acceptance tests in `tests/test_labels.py`) |
 | D3 | Windows and horizons ignore gaps and irregular sampling | high | 2, 3, 5 | in progress (phase 2: per-day gap counts, `segment` and `valid` in the ingest; phase 3: block ids and the 200 ms grid with the edge rule; windows in phase 5) |
 | D4 | No embargo; validation doubles as test | high | 5, 7 | open |
-| D5 | Label threshold was only ever applied to z-scores | high | 4 | in progress (phase 4: legacy α in config as a comment; `label_report` evidence from train days, run `20261212T115710Z-52db4a`; the developer sets the value at the gate) |
+| D5 | Label threshold was only ever applied to z-scores | high | 4 | in progress (phase 4: legacy α in config as a comment; `label_report` evidence from train days, run `20261212T120755Z-0554c0`; the developer sets the value at the gate) |
 | D6 | Backtest ignores costs, spread, latency | high | 8 | open |
 | D7 | Raw files overlap; `origin_time` unreliable | medium | 2 | superseded (the lakeapi/Binance source is gone; the Bybit ingest writes one file per day with `ts` as the clock and sequence checks) |
 | D8 | Import-time CUDA side effects and CUDA-only code paths | blocker on macOS | 1, 6 | in progress (phase 1: `hft.device`, import-silence and forbidden-pattern tests; DeepLOB forward pass in phase 6) |

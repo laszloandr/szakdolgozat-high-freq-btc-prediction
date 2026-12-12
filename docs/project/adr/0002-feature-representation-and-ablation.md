@@ -400,10 +400,12 @@ features end up in the final model is decided by the experiments in B8.
 
    Descriptive only; it changes nothing by itself. If re-indexing dominates, a price-anchored
    variant would be a new decision for the developer.
-   - **Result (run `20261212T115710Z-52db4a`, 452 train days):** correlation with `net_ofi` 0.43
+   - **Result (run `20261212T120755Z-0554c0`, 452 train days):** correlation with `net_ofi` 0.43
      (0.42 in the 200 ms regime, 0.46 in the 100 ms regime); intervals with a best-price move are
      8.1 % of usable intervals and hold 38 % of the absolute `net_ofi_deep` (36 % and 44 % by
-     regime). Re-indexing is a large part of the column but does not dominate it.
+     regime), an upper bound on re-indexing. Per message, the messages that move a best price,
+     the only ones on which re-indexing can occur, carry 36 % of `|OFI_deep|` in both regimes.
+     Re-indexing is a large part of the column but does not dominate it.
 
 ## D. Open values (developer)
 

@@ -22,10 +22,14 @@ Status:
   - built: `hft.labels` (label function, `label_report` and `labels` stages), the `label_evidence`
     and `labels` config sections; `hft run` runs `features → feature_report → label_report`; the
     `labels` stage joins at the gate (C1);
-  - full-period run `20261212T115710Z-52db4a` (256 s): feature cache, feature report and the
-    label evidence from 452 train days;
-  - open: the validity-reviewer pass, then the gate (the developer sets `labels.horizon_s` and
-    `labels.threshold_bps`).
+  - full-period run `20261212T120755Z-0554c0` (266 s, clean revision `0ffa3a7`): feature cache, feature report
+    and the label evidence from 452 train days;
+  - validity review done 2026-12-12: no critical findings; its two warnings (run on a dirty tree,
+    test-split class counts in the label meta) and two suggestions (per-message re-indexing share,
+    alignment fields in the label meta) are fixed;
+  - open: the gate (the developer sets `labels.horizon_s` and `labels.threshold_bps`). The evidence
+    counts every valid label; evaluation also needs a valid window, which drops about 100 points per
+    block, a negligible change to the class shares.
 - Decision 26 (2026-12-11): a scalar deep OFI column, `net_ofi_deep` (ADR 0002 A19). It amends the
   phase-3 `features` stage on the phase-4 branch (Phase 3, "Amendment"). Built 2026-12-12; σ floor
   0.179 BTC; ablation experiment E8 (C2) and the feature-report evidence (C3) approved 2026-12-12.
