@@ -61,6 +61,7 @@ label_evidence:                 # phase 4; train days only (ADR 0003)
 
 labels:                         # phase-4 gate, 2026-12-12 (ADR 0003 A6), from the label_report
   horizon_s: 600                # 10 minutes = 3,000 grid steps
-  threshold_bps: 10             # train: 20.5 % DOWN / 59.2 % FLAT / 20.3 % UP
+  threshold_bps: 20             # = the 20 bps round-trip spot fee; train: 8.5 % DOWN / 83.1 % FLAT /
+                                # 8.4 % UP. Revisit only after the ablation (ADR 0002 C4)
   # legacy α = 0.002 (refactor rule 5) was only ever applied to z-scores (D5); as a raw return it
-  # is 20 bps, one of the evidence's candidates
+  # is also 20 bps, but the value here comes from the fee and the evidence, not from it

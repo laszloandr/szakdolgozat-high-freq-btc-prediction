@@ -28,7 +28,7 @@ This project follows the lightweight data science framework in `.claude/` (see `
 |---|---|---|
 | Ingestion | built (phase 2) | `hft ingest`: Bybit archive, per day download → convert → verify → cleanup; full period ingested 2026-12-06 (583 days, ADR 0001) |
 | Quality validation | built (phases 2–3) | per-day integrity checks (warn/fail) and sequence validity in the ingest; block ids from gaps, `segment` and `valid` (`hft.data.gaps`) |
-| Transformation | features built (phase 3), labels built (phase 4) | `features` stage: 200 ms as-of grid cache, per-message OFI and interval aggregates, per-day statistics for every representation; `feature_report` stage: regime and σ evidence from train days; representations and the z-score are applied when samples are read (phase 5); `label_report` stage: horizon and threshold evidence from train days; `labels` stage: labels from raw mid in integer half-ticks, 10 minutes and 10 bps (ADR 0003 A6) |
+| Transformation | features built (phase 3), labels built (phase 4) | `features` stage: 200 ms as-of grid cache, per-message OFI and interval aggregates, per-day statistics for every representation; `feature_report` stage: regime and σ evidence from train days; representations and the z-score are applied when samples are read (phase 5); `label_report` stage: horizon and threshold evidence from train days; `labels` stage: labels from raw mid in integer half-ticks, 10 minutes and 20 bps (ADR 0003 A6) |
 | Algorithm execution | planned (phases 6–7) | `Forecaster` interface, baselines, DeepLOB |
 | Evaluation | planned (phases 7–8) | metrics per day; cost-aware backtest |
 | Analysis and visualisation | planned (phase 9) | reports built from run artifacts |
@@ -156,7 +156,8 @@ Decided so far:
   and the feature-report evidence (ADR 0002 C2, C3); the label stages, storage and candidate
   thresholds (ADR 0003 C1–C7); the trading fee: Bybit spot taker, 0.1 % per side, 20 bps a round
   trip (11, ADR 0003 A5); a 5-minute window as the candidate, set from the phase-6 timing (20,
-  ADR 0002 A20); at the phase-4 gate, horizon 10 minutes and threshold 10 bps (ADR 0003 A6).
+  ADR 0002 A20); at the phase-4 gate, horizon 10 minutes and threshold 20 bps, the round-trip fee (ADR 0003 A6);
+  they may be revisited only after the ablation (ADR 0002 C4).
 
 Still open:
 - the window of the ablation, `W` = 100 or 1500 (5 min), from the phase-6 timing; multi-scale input

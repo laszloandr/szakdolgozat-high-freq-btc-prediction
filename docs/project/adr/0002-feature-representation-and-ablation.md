@@ -429,6 +429,14 @@ features end up in the final model is decided by the experiments in B8.
      regime), an upper bound on re-indexing. Per message, the messages that move a best price,
      the only ones on which re-indexing can occur, carry 36 % of `|OFI_deep|` in both regimes.
      Re-indexing is a large part of the column but does not dominate it.
+4. **Horizon and threshold after the ablation (developer's note, 2026-12-12).**
+   - The ablation runs with the gate's horizon and threshold (10 minutes, 20 bps; ADR 0003 A6),
+     fixed throughout (B8).
+   - Once it has selected a configuration, the horizon and the threshold may be revisited with that
+     configuration: for example 5 or 15 minutes at 20 bps, or 25–30 bps, each 5 seeds, compared on
+     val. Changing the label changes the task, so such runs are compared with each other on their
+     own labels and with the backtest net of fees, not with the ablation's scores.
+   - Not planned yet; a plan for it is written after the ablation.
 
 ## D. Open values (developer)
 

@@ -155,25 +155,44 @@ phase-4 evidence and sets no value.
      price and funding payments.
    - Still open in decision 11: latency, position sizing and streak length.
 
-6. **Horizon and threshold (phase-4 gate, 2026-12-12): 10 minutes and 10 bps.**
-   - `labels.horizon_s` = 600 (3,000 grid steps), `labels.threshold_bps` = 10.
-   - Evidence, `label_report` of run `20261212T120755Z-0554c0` (452 train days):
-     - pooled classes 20.5 % DOWN, 59.2 % FLAT, 20.3 % UP; in the 100 ms regime 20.1 / 60.3 / 19.6 %;
-     - the daily FLAT share spans 14–97 % (q05–q95: 35–88 %), so the fixed threshold gives a
-       day-dependent class balance; A4's later, volatility-scaled option stays open;
-     - 40.8 % of |r| exceed 10 bps and 16.9 % exceed the 20 bps round-trip fee (A5);
+6. **Horizon and threshold (phase-4 gate, 2026-12-12): 10 minutes and 20 bps.**
+   - `labels.horizon_s` = 600 (3,000 grid steps), `labels.threshold_bps` = 20.
+   - **History.** The developer first set 10 bps, then raised it the same day: below the 20 bps
+     round-trip fee (A5), an UP label would include moves that lose money after fees (a +12 bps move
+     is UP but nets −8 bps), so the model would be trained partly on untradable moves. With the
+     threshold at the fee, UP means "buying now and selling at the horizon clears the fee" (before
+     latency, and with the exit fixed at the horizon).
+   - **Evidence, `label_report` of run `20261212T120755Z-0554c0` (452 train days):**
+     - pooled classes 8.5 % DOWN, 83.1 % FLAT, 8.4 % UP; in the 100 ms regime (the regime of val
+       and test) 8.0 / 84.2 / 7.7 %;
+     - the daily FLAT share spans 61–99 % (q05–q95), so the class balance depends on the day;
+       A4's later, volatility-scaled option stays open;
      - 99.1 % of usable grid points have a label at this horizon.
-   - Why (developer): a horizon long enough for the price to clear the spot fee on a sizeable share
-     of moves, with a threshold that keeps UP and DOWN at about a fifth each.
-   - Consequences:
-     - an UP label means a move above 10 bps, which is below the 20 bps round-trip fee: a correct
-       UP prediction is not by itself a profitable trade. The backtest (phase 8), net of fees,
-       judges tradability;
-     - FLAT is the majority class, so the `majority` baseline scores 59 % accuracy; the selection
-       metric, directional F1, ignores FLAT's share;
-     - the horizon is fixed for the whole ablation (ADR 0002 B8);
+   - **Supplementary measurements** (2026-12-12, train days, with `hft.labels.forward.labels` on the
+     feature cache of that run; ad-hoc scripts, not a pipeline stage):
+     - distinct UP/DOWN episodes (runs of equal labels): 185,000 in all, a median of 327 a day,
+       at most 30 on the quietest 5 % of days, none on 2 days;
+     - 10 minutes at 25 bps: 5.7 / 88.6 / 5.6 %; at 30 bps: 3.9 / 92.1 / 3.9 %, 162 episodes a day,
+       none on 8 days;
+     - 5 minutes at 20 / 25 / 30 bps: UP and DOWN 4.5 / 2.8 / 1.8 % each; 266 / 165 / 106 episodes a
+       day; no episode on 3 / 8 / 18 days;
+     - 15 minutes at 20 bps: 11.6 / 76.9 / 11.4 %; 182,000 episodes, 340 a day (the higher share
+       comes mostly from longer episodes of the same moves, not from more moves).
+   - **Why (developer):** the threshold at the fee makes UP and DOWN tradable after fees; 25 and
+     30 bps leave too few events per day to train and to evaluate per day; 10 minutes sits between
+     the stronger book signal expected at 5 minutes and the slightly more frequent events at 15.
+   - **Consequences:**
+     - FLAT is the large majority (83 %), so accuracy is meaningless and the `majority` baseline
+       scores 83 %; the selection metric, directional F1, ignores FLAT's share; class weighting in
+       training is a phase-6/7 choice for the developer;
+     - neighbouring decision points share most of their future, so the effective number of
+       independent UP/DOWN moves is far below the 33 million labelled points (episodes above);
+     - the horizon and the threshold are fixed for the whole ablation (ADR 0002 B8);
      - with a 5-minute window (ADR 0002 A20) a sample spans 15 minutes of one block and one day.
-
+   - **Revisit after the ablation (developer, 2026-12-12).** The horizon and the threshold stay as
+     set until the ablation has selected a configuration. Afterwards they may be revisited with that
+     configuration: for example 5 or 15 minutes at 20 bps, or a higher threshold, each a set of
+     5 seeds compared on val (ADR 0002 C4).
 ## B. Rules fixed earlier, implemented in phase 4
 
 1. **Label definition** (`evaluation-protocol.md`, D2):
