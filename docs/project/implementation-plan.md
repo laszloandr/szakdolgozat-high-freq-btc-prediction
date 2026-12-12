@@ -8,8 +8,7 @@ Status:
 - Phase 2 done (PR #3): the source changed from lakeapi (Binance) to Bybit's archive; ingest built
   and tested; full period ingested on 2026-12-06 (`adr/0001-bybit-order-book-store.md`).
   `hft.data.gaps` moves to phase 3.
-- Phase 3 done on branch `refactor/phase-3-features` (2026-12-08, PR #4, awaiting the developer's
-  merge):
+- Phase 3 done (2026-12-08, PRs #4 and #5, merged):
   - built: `hft.data.gaps`, the `features` stage (grid cache, per-message OFI, per-day statistics)
     and the `feature_report` stage;
   - tested on synthetic days and on real days (a `slow` test);
@@ -19,7 +18,13 @@ Status:
 
   Note: the cache key changed with the last code change to `features.represent`, so the next run
   rebuilds the cache (about 2 minutes), and the old cache directory can then be deleted.
-- Next: phase 4 (labels and threshold evidence). Earlier steps:
+- Phase 4 (labels and threshold evidence) in planning on branch `refactor/phase-4-labels`:
+  decisions 18 and 19, the evidence cost levels and the threshold form were taken on 2026-12-08
+  (`adr/0003-labels-decision-points-and-threshold-evidence.md`); its section C awaits approval.
+- Decision 26 (2026-12-11): a scalar deep OFI column, `net_ofi_deep` (ADR 0002 A19). It amends the
+  phase-3 `features` stage on the phase-4 branch, before the phase-4 runs, so the cache is rebuilt
+  once (Phase 3, "Amendment"). Its place in the ablation (ADR 0002 C2) awaits approval.
+- Earlier steps:
   - Decisions 7 (phase-3 values), 8 and 13 were taken on 2026-12-06.
   - Proposals 14–20 were recorded on 2026-12-07 (§6).
   - On 2026-12-07 the developer replaced proposals 16 and 17 with requirements: three price
@@ -493,6 +498,32 @@ Builds `hft/data/gaps.py` (gap, `segment` and `valid` mask) as its first item.
 - No `float16` anywhere.
 - The validity-reviewer agent signs off. **Done 2026-12-08** (no look-ahead; findings fixed).
 
+**Amendment: deep OFI (decision 26, ADR 0002 A19, 2026-12-11).** Built on branch
+`refactor/phase-4-labels` before the phase-4 runs; reviewed in the phase-4 validity-reviewer pass.
+
+| Item | Action |
+|---|---|
+| `hft/features/events.py` | Per-message deep OFI: the CKS rules of `ofi` applied to levels 1–9 and summed without weights; NaN where `ofi` is NaN (first message of a block, unusable rows). One implementation for any level, so level 0 through it equals the existing `ofi`. |
+| `hft/features/grid.py` | `net_ofi_deep`: interval sum per grid point with the `net_ofi` rules (NaN at unusable points, 0 for an empty interval inside a block). |
+| `hft/features/stage.py` | Writes `net_ofi_deep.npy` (float32); adds `aux:net_ofi_deep` to the per-day statistics and its quantiles to the diagnostics. |
+| `hft/features/represent.py` | `net_ofi_deep` in `STORED_AUX` and `MODEL_AUX`. |
+| `hft/features/report.py` | Rolling σ of the new column (σ-floor evidence, A18 rule); ADR 0002 C3 if approved. |
+| Docs | `data-contract.md` (definition, cache schema), `feature-storage.md`, `modelling-logic.md`, `evaluation-protocol.md` (E8 once C2 is approved), `CLAUDE.md`. |
+
+Acceptance (tests first):
+- A deep-level size change with level 0 unchanged gives the expected value; a level-0-only size
+  change gives 0.
+- One hand-built case per CKS row at a deep level, bid and ask.
+- Re-indexing: taking out the best bid gives `−Σ_{k=1..9}` of the previous deep bid sizes.
+- The per-message value equals the sum of single-level OFI over levels 1–9; the single-level
+  function at level 0 equals `ofi`.
+- No value across a gap, a `segment` change or an invalid row; NaN at a block's first point; 0 for
+  an empty interval inside a block.
+- Schema, statistics and `MODEL_AUX` include the column; the sample set is unchanged.
+- Run: the `features` stage rebuilds the full period (about 2 minutes) with `feature_report`; the
+  developer then sets the σ floor of `net_ofi_deep` (decision 15, A18 rule). The old cache
+  directories are deleted only after asking.
+
 ### Phase 4: Labels and threshold evidence
 **Goal.** Correct labels from raw prices, and the evidence for the user to set the threshold. This
 closes D2 and D5.
@@ -745,15 +776,16 @@ Recommendations are marked. Values are never chosen in code (`.claude/rules/conf
 | 14 | `norm_scope` (phase 3) | **Decided 2026-12-07: per kind.** The level block gets one mean/std pair for all prices and one for all sizes, for every price representation: a single shift and scale keeps the levels in order and the distances between them in proportion, whereas per column would shift each level to mean 0 and erase the ladder. Every auxiliary column gets its own pair. |
 | 15 | Zero or near-zero σ (phase 3) | **Decided 2026-12-08.** The level block (per kind) fails the stage on σ = 0 or a non-finite σ, which only broken data can cause. Each enabled auxiliary column is scaled by `max(std, sigma_floor[col])`, with a floor in its own unit (messages, ms, BTC, …), because auxiliary columns can legitimately be (nearly) constant: `update_count` with perfectly regular publication, `book_age_ms` with messages exactly on the grid. Config validation requires a floor for every enabled auxiliary column. A day on which a floor binds is recorded in its statistics and in the stage report. A floor rather than "set the column to 0", because it also covers a tiny non-zero σ. **Still open: the floor values**, which the developer sets from the phase-3 report: per column, the distribution of the 5-day rolling σ (the value the floor is compared with) next to the single-day σ, on **train days only**. **Floor values (2026-12-08, ADR 0002 A18):** for each model auxiliary column, 0.5 × its smallest 5-day rolling σ on train days, written into config as a number in phase 5. |
 | 16 | Price and volume representation (phases 3, 6, 7) | **Replaced on 2026-12-07 by the developer's requirement (ADR 0002 B5–B6):** price `raw`, `ticks` or `bps`; volume `raw` or `log1p`; one representation per trained model, never combined. Absolute USD distance is not a separate option (it equals ticks under the z-score). The first version, a `lob_relative` bundle of relative prices, log sizes, returns and imbalances, is withdrawn because it changed several things at once. Which representation is used is decided by experiments E0–E4. |
-| 17 | Auxiliary features (phases 3, 6, 7) | **Replaced on 2026-12-07 by the developer's requirement (ADR 0002 B2–B4, B7):** `mid_return`, `obi_l1`, `obi_l10`, `net_ofi`, `absolute_ofi_sum`, `update_count` and `book_age_ms`, each optional. OFI is per message with the full Cont–Kukanov–Stoikov definition, computed before resampling. The auxiliary block bypasses the level convolutions and joins before the LSTM. Inclusion is decided by experiments E3 and E5–E9. **Narrowed on 2026-12-08 (ADR 0002 A16):** `update_count` and `book_age_ms` are diagnostics only; the model's auxiliary columns are `mid_return`, `obi_l1`, `obi_l10`, `net_ofi` and `absolute_ofi_sum`. |
-| 18 | Horizon candidates for the P4 evidence | **5 s up to 15 min (recommended)**, with the costs in the same units. Median \|r\| on the sample days: 0.5–2.1 bps at 10 s, 1.9–5.6 bps at 60 s; spread about 0.01 bps; fees of the order of 10 bps per side (decision 11). Short horizons are easier to classify but move less than the fee. The developer picks the horizon from the evidence. Or the original short range only (seconds). |
-| 19 | Decision-point sampling (phase 5) | **Training: `stride` with a new seeded random offset per epoch; val, test and backtest: every valid grid point (recommended).** Neighbouring decision points share 99 of 100 window rows and almost all of the horizon, so a fixed stride loses little per epoch, and the moving offset lets every point serve over the epochs. Evaluating every point matches a live system that decides every 200 ms. Or a fixed stride everywhere, as in the original code. |
+| 17 | Auxiliary features (phases 3, 6, 7) | **Replaced on 2026-12-07 by the developer's requirement (ADR 0002 B2–B4, B7):** `mid_return`, `obi_l1`, `obi_l10`, `net_ofi`, `absolute_ofi_sum`, `update_count` and `book_age_ms`, each optional. OFI is per message with the full Cont–Kukanov–Stoikov definition, computed before resampling. The auxiliary block bypasses the level convolutions and joins before the LSTM. Inclusion is decided by experiments E3 and E5–E9. **Narrowed on 2026-12-08 (ADR 0002 A16):** `update_count` and `book_age_ms` are diagnostics only; the model's auxiliary columns are `mid_return`, `obi_l1`, `obi_l10`, `net_ofi` and `absolute_ofi_sum`. **Extended on 2026-12-11 (decision 26):** plus `net_ofi_deep`. |
+| 18 | Horizon candidates for the P4 evidence | **Decided 2026-12-08 (ADR 0003 A1): 5 s, 10 s, 30 s, 1 min, 2 min, 5 min, 10 min, 15 min.** Evidence on 12 train days: median \|r\| 0.16 bps at 5 s, 2.11 at 1 min, 8.46 at 15 min; exact zeros 47 % at 5 s; at most 1.1 % of samples lost at 15 min. Rejected: up to 1 h (2.3–4.5 % loss); short only (1–60 s). **Also decided (ADR 0003 A2, A4):** the evidence shows round-trip cost levels of 2, 5, 10 and 20 bps (reference lines only; decision 11 stays open), and the threshold is a fixed number in bps whose per-day class-balance spread the evidence shows; a volatility-scaled threshold is a later decision only if that spread calls for it. The developer picks one primary horizon and the threshold at the gate. |
+| 19 | Decision-point sampling (phase 5) | **Decided 2026-12-08 (ADR 0003 A3): training uses `stride` with a new seeded random offset per epoch; val, test and the backtest use every valid grid point.** Neighbouring decision points share 99 of 100 window rows and almost all of the horizon, so a fixed stride loses little per epoch, and the moving offset lets every point serve over the epochs. Evaluating every point matches a live system that decides every 200 ms. Rejected: a fixed stride everywhere, as in the original code. |
 | 20 | Window length and multi-scale input (phases 6–7) | **`W` = 100 now (decided); compare other lengths on val later, and consider a coarse second branch (for example 1 s aggregates over the last minutes) only after the single-scale model has a val result (recommended).** 20 s of history captures the fast order book signals but not the slower context (volatility regime, trend). Or keep the single 20 s window throughout. After the ablation, not during it: a second branch is an architectural change (ADR 0002 B7). |
 | 21 | Publication-regime handling (phase 3) | **Finalised after the split dates (developer, 2026-12-07); the split dates were set on 2026-12-08.** The switch on 2026-03-19 doubles the message rate, so `update_count`, `absolute_ofi_sum` and `book_age_ms` may shift. The full-period diagnostic only documents the switch. The comparison that decides comes from **train days only**, which contain both regimes by design (decision 7), and the choice is judged on val. **Measure first (recommended):** the regime report shows each column before and after the switch, raw and normalised. Then choose per column: use it as is; express `update_count` as a share of the interval's publication capacity (1 message before the switch, 2 after); make 2026-03-19 … 03-23, whose statistics span the switch, warm-up again (about 1 % of days); or leave the column out. **Decided 2026-12-08 (ADR 0002 A17): no special handling.** The switch is a service restart at 06:59:30.958 UTC on 2026-03-19, so no grid interval spans it, and the model's inputs show no shift beyond ordinary day-to-day variation on train days. Warm-up again and capacity rescaling were chosen, then withdrawn once the two regime-dependent columns left the model inputs. |
 | 22 | Edge rule (phase 3) | **Decided 2026-12-08: drop the first grid point of every block, for every configuration.** Its interval may hold the block's first message, whose OFI is undefined, and its `mid_return` needs a point from another block. The same rule for all configurations keeps one sample set, which the paired comparison needs. Cost: one point per block, a few hundred in all. |
 | 23 | Feature storage (phases 3, 5) | **Decided 2026-12-08 (ADR 0002 A9).** One representation-independent, un-normalised grid cache of `.npy` memmaps: every grid point; `ts`, `block`, 20 prices as int32 ticks, 20 sizes as float32, `net_ofi`, `absolute_ofi_sum`, `update_count`, `book_age_ms`. 46 columns, about 47 GB. Mid, `mid_return`, OBI and every representation are computed when read, and the z-score uses per-day statistics computed in one pass for all representations. `.npy` rather than Parquet, because training reads random windows from about 37 GB of train days with 24 GB of memory. Rejected: one normalised cache per experiment (about 40 GB each). |
-| 24 | Ablation protocol (phase 7) | **Decided 2026-12-08 (ADR 0002 A14):** selection metric directional F1 on val, with log-loss, macro F1, MCC and the backtest reported; retention by paired per-day difference with a block-bootstrap interval over days whose lower bound must exceed a margin; 5 seeds per configuration; one primary horizon from the phase-4 gate; "selected" for E4+ = best of E0–E3, optional E3b. **Still open:** the margin, the confidence level and the block length. About 70 training runs in all; the time per run is measured first. With E8 and E9 dropped (A16): about 60 training runs. |
+| 24 | Ablation protocol (phase 7) | **Decided 2026-12-08 (ADR 0002 A14):** selection metric directional F1 on val, with log-loss, macro F1, MCC and the backtest reported; retention by paired per-day difference with a block-bootstrap interval over days whose lower bound must exceed a margin; 5 seeds per configuration; one primary horizon from the phase-4 gate; "selected" for E4+ = best of E0–E3, optional E3b. **Still open:** the margin, the confidence level and the block length. About 70 training runs in all; the time per run is measured first. With E8 and E9 dropped (A16): about 60 training runs. With the proposed deep-OFI experiment E8 (decision 26, ADR 0002 C2): about 65. |
 | 25 | Reference architecture (phases 6–7) | **Decided 2026-12-08: restore the paper's temporal 4×1 convolutions** (checked against the paper, ADR 0002 A15). **25a, decided 2026-12-08:** also the paper's 16 filters in the convolution blocks and its three-branch Inception@32 (96 channels), instead of the code's 32 filters and four-branch 32-channel Inception. Training settings stay with decisions 9 and 10. |
+| 26 | Deep order flow (phases 3, 7) | **Decided 2026-12-11 (ADR 0002 A19):** one scalar auxiliary column, `net_ofi_deep`: per message, the Cont–Kukanov–Stoikov OFI of each level 1–9 (the best level excluded), summed without weights; per 200 ms grid interval, summed like `net_ofi`. One more float32 cache column (about 1 GB); the `features` stage is rebuilt once. Rank-based, as in Xu, Gould and Howison (2019): a best-price move re-indexes the deeper ranks and adds their whole size (6.9–8.2 % of grid steps on two train days). **Rejected by the developer:** further OBI variants and the vector-valued multi-level OFI. **Proposed (C2, C3):** ablation experiment E8 = E7 + `net_ofi_deep`, reference E7; feature-report evidence on its correlation with `net_ofi` and on the re-indexing share. **Open:** its σ floor (decision 15, A18 rule) after the rebuild. |
 
 ---
 

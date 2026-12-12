@@ -394,8 +394,9 @@ UP if r > +threshold, DOWN if r < −threshold, FLAT otherwise
   same unit.
 - Measured scale (sample days): median `|r|` 0.5–2.1 bps at 10 s, 1.9–5.6 bps at 60 s; spread about
   0.01 bps; trading fees are typically of the order of 10 bps per side (exact value: decision 11).
-  **Proposed (decision 18):** candidate horizons from 5 s up to 15 min, because short horizons move
-  less than the fee.
+  **Decided (decision 18, ADR 0003 A1):** the evidence covers 5 s, 10 s, 30 s, 1, 2, 5, 10 and
+  15 min, because short horizons move less than the fee; it shows round-trip cost levels of 2, 5,
+  10 and 20 bps, and the threshold is a fixed number in bps (ADR 0003 A2, A4).
 
 Kept from the original: three classes by a threshold on the forward return.
 
@@ -451,9 +452,9 @@ which of them become samples:
   horizon, so they are nearly the same sample. Training on every one costs 5× the time for little new
   information. With `stride = 5` (**decided**) a training epoch (one pass over the training samples)
   uses every 5th point, i.e. one per second. Kept from the original: index-based windows with a stride.
-  **Proposed (decision 19):** a new random offset in each epoch (offset 0–4), so that over several epochs every grid
+  **Decided (decision 19, ADR 0003 A3):** a new random offset in each epoch (offset 0–4), so that over several epochs every grid
   point serves as a decision point and none is skipped systematically.
-- **Evaluation and backtest (proposed, decision 19):** `stride = 1`, a decision every 200 ms, as a live system
+- **Evaluation and backtest (decided, decision 19):** `stride = 1`, a decision every 200 ms, as a live system
   would make. There is no "relevant point" to miss: the model is asked at every point.
 - Train samples are shuffled with a seed; val and test stay in time order. Data is read from per-day
   memory-mapped files and never loaded whole.

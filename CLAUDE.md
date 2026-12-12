@@ -119,7 +119,8 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 - `docs/project/data-contract.md`, `docs/project/data-download.md`: storage, schema, loader, ingest
 - `docs/project/bybit-format-notes.md`: the observed format of the Bybit archive
 - `docs/project/adr/`: architecture decision records (0001: Bybit source and per-message store;
-  0002: time grid, normalisation, input representations and the ablation framework)
+  0002: time grid, normalisation, input representations and the ablation framework;
+  0003: labels, decision points and the threshold evidence)
 - `docs/project/evaluation-protocol.md`: splits, labels, metrics, baselines, backtest rules
 - `docs/project/file-map.md`: which original file becomes which module
 - `docs/project/modelling-logic.md`: the whole target flow from order book to result, step by step
@@ -129,7 +130,7 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 ## Decisions that belong to the developer
 
 All decisions are listed in `docs/project/implementation-plan.md` §6; those behind the features and
-the experiments are also in ADR 0002.
+the experiments are also in ADR 0002, those behind the labels in ADR 0003.
 
 Decided so far:
 - on 2026-12-05: data range, data root, clock and ingest gap threshold;
@@ -144,11 +145,17 @@ Decided so far:
     at half the train-minimum rolling σ (ADR 0002 A16–A18);
   - windows inside one UTC day (6), the ablation protocol with directional F1 and 5 seeds (24), and
     the paper's DeepLOB with its temporal 4×1 convolutions, 16 filters and three-branch
-    Inception (25, 25a) (ADR 0002 A13–A15).
+    Inception (25, 25a) (ADR 0002 A13–A15);
+  - horizon candidates 5 s – 15 min (18), evidence cost levels 2/5/10/20 bps, a fixed threshold in
+    bps, and decision-point sampling with a per-epoch offset in training and every point in
+    evaluation (19) (ADR 0003 A1–A4);
+- on 2026-12-11: one scalar deep OFI auxiliary column, `net_ofi_deep` (CKS OFI over levels 1–9,
+  summed; 26, ADR 0002 A19). Its ablation experiment E8 (ADR 0002 C2) awaits approval.
 
 Still open:
-- horizon and threshold, from the phase-4 evidence;
-- horizon candidates, decision-point sampling, window length and multi-scale input (18–20);
+- horizon and threshold, from the phase-4 evidence (ADR 0003 D); ADR 0003 section C awaits approval;
+- window length and multi-scale input (20);
+- the σ floor of `net_ofi_deep`, from the feature report after the rebuild (15, ADR 0002 A18 rule);
 - margin, confidence level and block length of the ablation's retention rule (24): deferred; the
   plan for E0 must ask for them before any ablation run;
 - LSTM dropout, batch size;
