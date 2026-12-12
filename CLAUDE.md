@@ -77,7 +77,7 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 | Configuration | `configs/` (`smoke.yaml`: synthetic days written by `scripts/smoke`, `data_root: .smoke`) |
 | Input data (immutable) | `<data_root>/lob/bybit-spot-BTCUSDT/` (`~/hft-data`), outside the repo and outside cloud-synced folders |
 | Raw archive files (transient) | `ingest.raw_dir` (`~/data/lob-raw`); deleted once their day is verified |
-| Stored intermediate results | `<data_root>/cache/<stage>/<key>/` (for example the feature cache, about 47 GB for the full period) |
+| Stored intermediate results | `<data_root>/cache/<stage>/<key>/` (for example the feature cache, about 48 GB for the full period) |
 | Runs | `<data_root>/runs/<run_id>/` |
 | Notebooks | viewers over finished runs only, committed without outputs |
 | Old reference code and artifacts | `legacy/` (artifacts there are local only and ignored by git) |
@@ -150,12 +150,12 @@ Decided so far:
     bps, and decision-point sampling with a per-epoch offset in training and every point in
     evaluation (19) (ADR 0003 A1–A4);
 - on 2026-12-11: one scalar deep OFI auxiliary column, `net_ofi_deep` (CKS OFI over levels 1–9,
-  summed; 26, ADR 0002 A19). Its ablation experiment E8 (ADR 0002 C2) awaits approval.
+  summed; 26, ADR 0002 A19); on 2026-12-12 its σ floor, 0.179 BTC (A18 rule). Its ablation
+  experiment E8 (ADR 0002 C2) awaits approval.
 
 Still open:
 - horizon and threshold, from the phase-4 evidence (ADR 0003 D); ADR 0003 section C awaits approval;
 - window length and multi-scale input (20);
-- the σ floor of `net_ofi_deep`, from the feature report after the rebuild (15, ADR 0002 A18 rule);
 - margin, confidence level and block length of the ablation's retention rule (24): deferred; the
   plan for E0 must ask for them before any ablation run;
 - LSTM dropout, batch size;

@@ -64,6 +64,7 @@ Short definitions; the sections below give the details. Units in brackets.
 | OFI (order flow imbalance) | How the best bid and best ask changed from one message to the next: liquidity added at the bid or removed from the ask is positive (Cont–Kukanov–Stoikov rules, section 3.3). OBI is the state; OFI is the change that produced it. | BTC | best bid size 5 → 8 at the same price: +3 |
 | `net_ofi` | Sum of the per-message OFI over the interval. Net buying (+) or selling (−) pressure in the last 200 ms. | BTC | +13 then −13 → 0 |
 | `absolute_ofi_sum` | Sum of the absolute per-message OFI over the interval: how much the top of the book moved, regardless of direction. | BTC | +13 then −13 → 26 |
+| `net_ofi_deep` | The same OFI rules applied to each level 1–9 (ranks below the best), summed, then summed over the interval. Flow below the best level, which `net_ofi` does not see. A best-price move re-indexes the ranks and adds their whole size (decision 26, ADR 0002 A19). | BTC | bid level 3 size 4 → 6 at the same price: +2 |
 | `update_count` | Number of Bybit messages in the interval, including those that only changed levels below the top 10. Publication activity, not the number of trades or orders. **Diagnostic only, never a model input** (decision 2026-12-08). | count | 0, 1 or 2 |
 | `top10_changes` | Diagnostic only: messages in the interval that changed one of the stored 10 levels. | count | |
 | `book_age_ms` | Time since the as-of message: `g − ts`. How old the book state at `g` is. It mostly reflects Bybit's push timing. **Diagnostic only, never a model input** (decision 2026-12-08). | ms | message at …00.347, `g` = …00.400 → 53 |
@@ -243,6 +244,7 @@ For each grid interval `(g − 200 ms, g]`, using only messages of `g`'s block:
 |---|---|---|
 | `net_ofi` | `Σ OFIₙ` over the interval's messages | flow, signed |
 | `absolute_ofi_sum` | `Σ |OFIₙ|` | flow magnitude |
+| `net_ofi_deep` | `Σ OFI_deepₙ`, levels 1–9 (decision 26) | flow below the best level, signed |
 | `update_count` | number of messages in the interval, including those that change only levels below the top 10 (22–23 % of messages on measured days) | publication activity, **not** event count |
 | `book_age_ms` | `g − ts` of the as-of message | diagnostic only (section 3.5) |
 
@@ -363,8 +365,9 @@ the price columns and of the size columns does.
   days only**, so no val or test information enters the normalisation. A day on which a floor binds is
   recorded, not hidden.
 - **Storage (decided, decision 23).** Stored per day: one un-normalised, representation-independent
-  grid in `.npy` files, 46 columns, about 47 GB in all. It holds `ts`, the block id, 20 prices as
-  integer ticks, 20 sizes, `net_ofi`, `absolute_ofi_sum`, `update_count` and `book_age_ms`.
+  grid in `.npy` files, 47 columns, about 48 GB in all. It holds `ts`, the block id, 20 prices as
+  integer ticks, 20 sizes, `net_ofi`, `absolute_ofi_sum`, `net_ofi_deep` (decision 26),
+  `update_count` and `book_age_ms`.
   - Computed when samples are read: the mid (from the level-0 ticks, exactly the raw mid that the
     labels use), `mid_return`, OBI, the representation and the z-score.
   - The per-day statistics for every representation are computed in one pass.

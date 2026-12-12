@@ -2,7 +2,7 @@
 
 - **Status:** partly accepted, 2026-12-08.
   - Section A: decided by the developer: items 1–5 on 2026-12-06, item 6 on 2026-12-07, items 7–18
-    on 2026-12-08, item 19 on 2026-12-11.
+    on 2026-12-08, item 19 on 2026-12-11 (its σ floor on 2026-12-12).
   - Section B: the developer's requirements of 2026-12-07.
   - Section C: proposals and experiments that still need the developer's approval.
   - Section D: open values.
@@ -232,7 +232,7 @@ so.
       binds only when the rolling σ falls below half the smallest train value. Even then the
       denominator stays at least half the train minimum, so a z-score is at most twice what the train
       minimum itself would give.
-    - On the full-period run (train days) this gives `mid_return` 5.6·10⁻⁶, `obi_l1` 0.250, `obi_l10` 0.176, `net_ofi` 0.088 BTC and `absolute_ofi_sum` 0.078 BTC.
+    - On the full-period run (train days) this gives `mid_return` 5.6·10⁻⁶, `obi_l1` 0.250, `obi_l10` 0.176, `net_ofi` 0.088 BTC and `absolute_ofi_sum` 0.078 BTC; `net_ofi_deep` 0.179 BTC (A19, 2026-12-12).
     - The developer first considered the train minimum itself and chose half, so that genuinely calm
       periods are still scaled by their own σ.
 19. **Deep OFI (decision 26, 2026-12-11): one scalar auxiliary column, `net_ofi_deep`.**
@@ -262,8 +262,9 @@ so.
       192 bytes per point, about 1 GB more for the period. The feature cache key changes, so the
       `features` stage is rebuilt once.
     - **Normalisation.** Like every auxiliary column: its own causal z-score pair from D−5 … D−1
-      (A6), with a σ floor by the A18 rule (0.5 × the smallest 5-day rolling σ on train). The floor
-      is read from the feature report after the rebuild and set by the developer.
+      (A6), with a σ floor by the A18 rule (0.5 × the smallest 5-day rolling σ on train).
+      **Decided 2026-12-12: 0.179 BTC.** From run `20261212T112445Z-dbe5fb` (train days only,
+      452 days): the smallest 5-day rolling σ is 0.357 BTC (2026-01-20); median 0.645, q05 0.481.
     - **Model inputs.** `MODEL_AUX` gains `net_ofi_deep`: K ≤ 6. It enters the ablation as one
       experiment (proposal C2).
     - **Known properties of the rank-based definition** (as in Xu, Gould and Howison, 2019):
@@ -404,7 +405,6 @@ features end up in the final model is decided by the experiments in B8.
 | # | Decision | What it is |
 |---|---|---|
 | 24 | margin, confidence level and block length of the retention rule | A14; asked in the E0 plan |
-| 15 | σ floor of `net_ofi_deep` | A18 rule; value from the feature report after the rebuild (A19) |
 | — | horizon, threshold, fees, latency, sizing, batch size, LSTM dropout | unchanged from the plan |
 
 ## Consequences
@@ -413,7 +413,7 @@ features end up in the final model is decided by the experiments in B8.
   statistics. OBI and the mid return are computed when samples are read. Implemented on
   2026-12-08 (PR #4); full-period run `20261208T172304Z-d5cf15`.
 - A19 amends the phase-3 `features` stage on the phase-4 branch, before the phase-4 runs, so the
-  cache is rebuilt once (decision 26).
+  cache is rebuilt once (decision 26). Built 2026-12-12, run `20261212T112445Z-dbe5fb`.
 - Phase 6 builds DeepLOB per A15 and adds the auxiliary input path.
 - Phase 7 runs the ablation.
 - The `lob_zscore` and `lob_relative` feature-set names are retired. A configuration is the triple

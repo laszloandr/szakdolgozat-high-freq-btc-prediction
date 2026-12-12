@@ -48,6 +48,7 @@ def test_pipeline_writes_cache_stats_and_report(cfg):
     assert isinstance(day["price"], np.memmap)
     assert day["price"].dtype == np.int32 and day["size"].dtype == np.float32
     assert day["ts"].dtype == np.int64 and day["block"].dtype == np.int32
+    assert day["net_ofi_deep"].dtype == np.float32  # decision 26
     assert (np.diff(day["ts"]) == 200_000_000).all()
     assert len(list((cache / "stats").glob("*.json"))) == 14
 

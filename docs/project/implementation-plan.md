@@ -23,7 +23,8 @@ Status:
   (`adr/0003-labels-decision-points-and-threshold-evidence.md`); its section C awaits approval.
 - Decision 26 (2026-12-11): a scalar deep OFI column, `net_ofi_deep` (ADR 0002 A19). It amends the
   phase-3 `features` stage on the phase-4 branch, before the phase-4 runs, so the cache is rebuilt
-  once (Phase 3, "Amendment"). Its place in the ablation (ADR 0002 C2) awaits approval.
+  once (Phase 3, "Amendment"). Built and run on 2026-12-12; σ floor 0.179 BTC. Its place in the ablation (ADR 0002 C2) and the
+  report evidence (C3) await approval.
 - Earlier steps:
   - Decisions 7 (phase-3 values), 8 and 13 were taken on 2026-12-06.
   - Proposals 14–20 were recorded on 2026-12-07 (§6).
@@ -500,6 +501,8 @@ Builds `hft/data/gaps.py` (gap, `segment` and `valid` mask) as its first item.
 
 **Amendment: deep OFI (decision 26, ADR 0002 A19, 2026-12-11).** Built on branch
 `refactor/phase-4-labels` before the phase-4 runs; reviewed in the phase-4 validity-reviewer pass.
+**Built 2026-12-12:** full-period run `20261212T112445Z-dbe5fb` (143 s, 45 GiB cache, schema
+version 2); every earlier column is identical to run `20261208T172304Z-d5cf15` on the checked days.
 
 | Item | Action |
 |---|---|
@@ -785,7 +788,7 @@ Recommendations are marked. Values are never chosen in code (`.claude/rules/conf
 | 23 | Feature storage (phases 3, 5) | **Decided 2026-12-08 (ADR 0002 A9).** One representation-independent, un-normalised grid cache of `.npy` memmaps: every grid point; `ts`, `block`, 20 prices as int32 ticks, 20 sizes as float32, `net_ofi`, `absolute_ofi_sum`, `update_count`, `book_age_ms`. 46 columns, about 47 GB. Mid, `mid_return`, OBI and every representation are computed when read, and the z-score uses per-day statistics computed in one pass for all representations. `.npy` rather than Parquet, because training reads random windows from about 37 GB of train days with 24 GB of memory. Rejected: one normalised cache per experiment (about 40 GB each). |
 | 24 | Ablation protocol (phase 7) | **Decided 2026-12-08 (ADR 0002 A14):** selection metric directional F1 on val, with log-loss, macro F1, MCC and the backtest reported; retention by paired per-day difference with a block-bootstrap interval over days whose lower bound must exceed a margin; 5 seeds per configuration; one primary horizon from the phase-4 gate; "selected" for E4+ = best of E0–E3, optional E3b. **Still open:** the margin, the confidence level and the block length. About 70 training runs in all; the time per run is measured first. With E8 and E9 dropped (A16): about 60 training runs. With the proposed deep-OFI experiment E8 (decision 26, ADR 0002 C2): about 65. |
 | 25 | Reference architecture (phases 6–7) | **Decided 2026-12-08: restore the paper's temporal 4×1 convolutions** (checked against the paper, ADR 0002 A15). **25a, decided 2026-12-08:** also the paper's 16 filters in the convolution blocks and its three-branch Inception@32 (96 channels), instead of the code's 32 filters and four-branch 32-channel Inception. Training settings stay with decisions 9 and 10. |
-| 26 | Deep order flow (phases 3, 7) | **Decided 2026-12-11 (ADR 0002 A19):** one scalar auxiliary column, `net_ofi_deep`: per message, the Cont–Kukanov–Stoikov OFI of each level 1–9 (the best level excluded), summed without weights; per 200 ms grid interval, summed like `net_ofi`. One more float32 cache column (about 1 GB); the `features` stage is rebuilt once. Rank-based, as in Xu, Gould and Howison (2019): a best-price move re-indexes the deeper ranks and adds their whole size (6.9–8.2 % of grid steps on two train days). **Rejected by the developer:** further OBI variants and the vector-valued multi-level OFI. **Proposed (C2, C3):** ablation experiment E8 = E7 + `net_ofi_deep`, reference E7; feature-report evidence on its correlation with `net_ofi` and on the re-indexing share. **Open:** its σ floor (decision 15, A18 rule) after the rebuild. |
+| 26 | Deep order flow (phases 3, 7) | **Decided 2026-12-11 (ADR 0002 A19):** one scalar auxiliary column, `net_ofi_deep`: per message, the Cont–Kukanov–Stoikov OFI of each level 1–9 (the best level excluded), summed without weights; per 200 ms grid interval, summed like `net_ofi`. One more float32 cache column (about 1 GB); the `features` stage is rebuilt once. Rank-based, as in Xu, Gould and Howison (2019): a best-price move re-indexes the deeper ranks and adds their whole size (6.9–8.2 % of grid steps on two train days). **Rejected by the developer:** further OBI variants and the vector-valued multi-level OFI. **Proposed (C2, C3):** ablation experiment E8 = E7 + `net_ofi_deep`, reference E7; feature-report evidence on its correlation with `net_ofi` and on the re-indexing share. **σ floor decided 2026-12-12: 0.179 BTC** (A18 rule, run `20261212T112445Z-dbe5fb`). |
 
 ---
 

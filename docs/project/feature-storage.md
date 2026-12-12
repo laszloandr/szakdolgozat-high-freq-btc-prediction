@@ -54,9 +54,10 @@ means `first + j × 200 ms`. A day has at most 432,000 points.
 | `size.npy` | float32 `[n, 20]` | 20 | sizes in BTC, same order |
 | `net_ofi.npy` | float32 `[n]` | 1 | model input candidate |
 | `absolute_ofi_sum.npy` | float32 `[n]` | 1 | model input candidate |
+| `net_ofi_deep.npy` | float32 `[n]` | 1 | model input candidate: OFI of levels 1–9, summed (decision 26, ADR 0002 A19) |
 | `update_count.npy` | int32 `[n]` | 1 | **diagnostic only** (decision 21, ADR 0002 A16) |
 | `book_age_ms.npy` | int32 `[n]` | 1 | **diagnostic only** (decision 21, ADR 0002 A16) |
-| **total** | | **46** | about 188 bytes per point, 81 MB a day, 44 GiB in all |
+| **total** | | **47** | about 192 bytes per point, 83 MB a day, 45 GiB in all |
 
 Next to the day directories:
 - `meta.json`: column names and order, tick, grid, depth, gap threshold, schema version;
@@ -516,7 +517,7 @@ Where this differs from the hypothesis:
 |---|---|---|
 | `price` | `raw`, `ticks`, `bps` | `raw` = E0, the DeepLOB paper's input. Absolute USD distance equals ticks after z-scoring, so it is not an option. |
 | `volume` | `raw`, `log1p` | |
-| `aux` | any subset of `mid_return`, `obi_l1`, `obi_l10`, `net_ofi`, `absolute_ofi_sum` | `()` = the original DeepLOB; `update_count` and `book_age_ms` are refused |
+| `aux` | any subset of `mid_return`, `obi_l1`, `obi_l10`, `net_ofi`, `absolute_ofi_sum`, `net_ofi_deep` | `()` = the original DeepLOB; `update_count` and `book_age_ms` are refused |
 
 The level block always keeps the layout `[ask_p, ask_s, bid_p, bid_s]` × 10 levels (decision 8).
 Representations are never combined in one tensor.
