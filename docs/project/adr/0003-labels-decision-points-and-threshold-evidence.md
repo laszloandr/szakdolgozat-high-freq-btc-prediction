@@ -124,6 +124,10 @@ phase-4 evidence and sets no value.
      see a fixed fifth of the points).
    - Implemented in phase 5 (`WindowDataset`); the acceptance test is the union of `stride`
      consecutive epochs' indices equalling the full valid index.
+   - **Clarified 2026-12-12 (ADR 0005 A2):** independent random offsets per epoch would not
+     guarantee that union. The offsets of each cycle of `stride` epochs are therefore a seeded
+     permutation of `0 … stride−1` (from the run seed and the cycle number), applied to the grid
+     position since midnight; every cycle uses every valid point exactly once.
    - Consequence for phase 4: the evidence and the class balance count **every** valid grid point,
      which is the set evaluation will use.
 

@@ -11,7 +11,8 @@ in `configs/` and belongs to the user — see `.claude/rules/config.md`.
 - Chronological date ranges for warm-up, train, val and test, read from the split config. Code holds
   no dates.
 - An embargo separates neighbouring splits. Its length is a config value; validation rejects a config
-  whose embargo is shorter than `window + horizon + stride` in time.
+  whose embargo is shorter than `window + horizon + stride` in time (ADR 0005 B5). With windows and
+  horizons inside one UTC day (decision 6), one embargo day always suffices.
 - Warm-up days feed normalisation statistics only; they never produce training samples.
 - Design (ADR 0002 B11): train contains both Bybit publication regimes (200 ms before 2026-03-19,
   100 ms from then on); val and test lie in the 100 ms regime, the conditions the result is claimed
@@ -67,9 +68,14 @@ y    = UP if r > +threshold, DOWN if r < -threshold, else FLAT
 - A decision point is a grid point `t` with a valid sample (window and horizon in one block and one
   UTC day, decision 6).
 - Training may subsample decision points with a stride; with decision 19 the offset changes per
-  epoch (seeded), so every point is used over the epochs.
-- val, test and the backtest use **every** valid decision point (decision 19), as a live system
-  deciding every grid step would. Metrics and P&L are computed on that full set.
+  epoch: the offsets of each cycle of `stride` epochs are a seeded permutation, so every point is
+  used exactly once per cycle (ADR 0005 A2).
+- val and test metrics use **every** valid decision point (decision 19). A valid point needs its
+  label, so the next horizon must stay in one block and one day: the metrics describe the labelled
+  population, which every report states.
+- The backtest decides at every grid point whose window is valid, **without** the label condition,
+  as a live system would: whether a gap or a restart comes within the horizon is not known at `t`
+  (D20, phase 8).
 
 ## Metrics
 

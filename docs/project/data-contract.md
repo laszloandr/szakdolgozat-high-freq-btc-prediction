@@ -196,39 +196,48 @@ day with the same idea (`ingest.gap_max_s`, 2 s). Over the full period 218 steps
   2026-12-08).
 - No forward-fill or interpolation across gaps.
 
-## Loader API (target design, phase 5; `days` exists as `hft.datasets.splits.days`)
+## Dataset API (built in phase 5; ADR 0005)
+
+There is no separate loader class. The days of a split come from `hft.datasets.splits.days` (the
+test guard), and the windowed dataset reads the caches that the `features` and `labels` stages
+built; it never builds a cache itself. `bars()` and a trades source stay deferred (ADR 0004 A8).
 
 ```python
-class LobLoader:
-    def __init__(self, cfg: DataConfig) -> None: ...
+class WindowDataset:                      # hft.datasets.windows
+    def __init__(self, cfg: Config, split: Split, *, feature_dir: Path, label_dir: Path,
+                 spec: DatasetConfig | None = None, allow_test: bool = False) -> None: ...
+    days: list[date]                      # the split's days; TEST raises unless allow_test
+    floor_bound: dict[str, list[str]]     # day -> auxiliary columns whose σ floor binds
+    def __len__(self) -> int: ...         # number of valid decision points
+    def eval_points(self) -> Points: ...  # every valid point, time order (val, test, backtest)
+    def train_points(self, epoch: int, *, shuffle: bool = True) -> Points: ...
+    def read(self, day: np.ndarray, row: np.ndarray) -> Batch: ...
 
-    def days(self, split: Split, *, allow_test: bool = False) -> list[date]:
-        """Days of a split from the split config. Raises on TEST unless allow_test."""
-
-    def scan_book(self, start: datetime, end: datetime, depth: int) -> pl.LazyFrame:
-        """Stored rows (one per Bybit message) in [start, end). Lazy. For deterministic models and analysis."""
-
-    def bars(self, start: datetime, end: datetime, every: str) -> pl.LazyFrame:
-        """Regular-grid view: last mid/bid/ask and book sizes per interval, as known at interval end."""
-
-    def windows(self, split: Split, spec: WindowSpec, *, allow_test: bool = False) -> WindowDataset:
-        """Torch Dataset over cached feature tensors (memmap). Builds the cache if missing."""
+@dataclass(frozen=True)
+class Batch:
+    level: np.ndarray   # float32 [B, W, 4·depth], decision-8 layout
+    aux: np.ndarray     # float32 [B, W, K], the configured auxiliary columns in schema order
+    y: np.ndarray       # int64 [B]: DOWN 0, FLAT 1, UP 2
+    ts: np.ndarray      # int64 [B]: the decision time ts[j], ns UTC (D14)
+    day: np.ndarray     # int32 [B]: index into days
 ```
+
+The input configuration comes from the `dataset` config section: `window`, `train_stride`,
+`price`, `volume`, `aux` and `sigma_floor` (ADR 0005 A5). Phase 6 fills the model's `DataSpec`
+from it:
 
 ```python
 @dataclass(frozen=True)
-class DataSpec:            # declared by each model, filled from its config
-    source: Literal["book", "bars"]
+class DataSpec:            # declared by each model (phase 6)
     depth: int
-    window_steps: int | None   # grid steps; W = 100 is 20 s on the 200 ms grid
-    bar_every: str | None
+    window_steps: int          # grid steps; W = 100 is 20 s on the 200 ms grid
     price: str                 # raw | ticks | bps          (ADR 0002 B5)
     volume: str                # raw | log1p                (ADR 0002 B6)
     aux: tuple[str, ...]       # subset of the auxiliary columns, in schema order; () = original DeepLOB
 ```
 
 A sample has a level block (`W × 4·depth`) and, if `aux` is not empty, an auxiliary block (`W × K`).
-`meta.json` lists both so the model routes them differently (phase 6).
+`Batch` returns them separately so the model routes them differently (phase 6).
 
 **DECISION — traded volume.** The order book has resting sizes, not traded volume. "Price-volume per
 second" bars need a trades feed as a second raw source, which `hft ingest` does not fetch. Ask the
@@ -279,12 +288,16 @@ The labels are `y.npy` int8 in the separate `labels/` cache, where `-1` means no
   apply to the whole sample.
 - `stride` subsamples the index, not the array: every grid point still appears in the input of up to
   `W` windows; the stride only decides which points become decision points. With decision 19, train
-  uses a new seeded offset per epoch and val, test and the backtest use every valid point.
+  uses a per-epoch offset on the grid position since midnight, a seeded permutation per cycle of
+  `stride` epochs (ADR 0005 A2), and val, test and the backtest use every valid point.
 - The arrays stay memmaps; the whole array is never moved to the device. The train days (about
   37 GB) exceed the 24 GB of memory, so random windows are read from disk. Data-path throughput is
-  measured in phase 5 before any optimisation; training time per run is measured in phase 6 before
-  E0 (ADR 0002 A20); Parquet or a day-shuffle is considered only if the disk turns out
-  to be the bottleneck.
+  measured in phase 5 before any optimisation (`hft bench-data`, ADR 0005 A6); training time per run
+  is measured in phase 6 before E0 (ADR 0002 A20); Parquet or a day-shuffle is considered only if
+  the disk turns out to be the bottleneck.
+- Building a dataset checks that the label cache belongs to the feature cache (`_stage.json`), has
+  the same grid and, per day, the same number of points and first `ts`; it refuses the warm-up
+  split, and a zero level σ (ADR 0005 B4).
 
 ## Input representation
 

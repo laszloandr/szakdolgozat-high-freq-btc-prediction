@@ -1,4 +1,4 @@
-"""Command line: `hft run`, `hft runs` and `hft ingest`.
+"""Command line: `hft run`, `hft runs`, `hft ingest` and `hft bench-data`.
 
 Exit codes: 0 ok, 1 a stage or day failed (or the run stopped), 2 invalid input.
 """
@@ -14,6 +14,7 @@ from hft import pipeline
 from hft.config import ConfigError, load_config
 from hft.data import ingest
 from hft.data.store import PeriodError
+from hft.datasets.bench import run_bench
 from hft.runner import RunnerError, execute
 from hft.runs import diff_runs, format_diff, format_list, list_runs, show_run
 
@@ -38,6 +39,11 @@ def _parser() -> argparse.ArgumentParser:
     diff.add_argument("a")
     diff.add_argument("b")
     diff.add_argument("--config", required=True, type=Path)
+
+    bench = commands.add_parser(
+        "bench-data", help="data-path throughput of the windowed dataset (a tracked run)"
+    )
+    bench.add_argument("--config", required=True, type=Path)
 
     ing = commands.add_parser("ingest", help="order book days: download, convert, verify, cleanup")
     steps = ing.add_subparsers(dest="action", required=True)
@@ -89,6 +95,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "ingest":
             return _ingest(args, full_argv)
         cfg = load_config(args.config)
+        if args.command == "bench-data":
+            result = run_bench(cfg, config_path=args.config, argv=full_argv)
+            print(f"run {result.run_id}: {result.status} ({result.run_dir})")
+            return 0 if result.status == "succeeded" else 1
         if args.command == "run":
             result = execute(
                 cfg,

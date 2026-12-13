@@ -140,6 +140,5 @@ LABEL_REPORT = Stage(
         "hft.features.represent",
         "hft.features.report",
         "hft.datasets.splits",
-        "hft.config",
     ),
 )

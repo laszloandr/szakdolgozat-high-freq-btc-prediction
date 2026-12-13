@@ -453,7 +453,7 @@ Kept from the original: three classes by a threshold on the forward return.
 - train: fitting. val: early stopping, model selection, tuning of thresholds and cut-offs.
   test: opened once at the end by `hft eval --final`; no other code path can read it.
 
-## 7. Samples (phase 5)
+## 7. Samples (built, phase 5)
 
 **One sample** consists of:
 - input: the last `W = 100` grid points before and including `t`, i.e. 20 s of history: a 100 × 40
@@ -478,12 +478,17 @@ which of them become samples:
   horizon, so they are nearly the same sample. Training on every one costs 5× the time for little new
   information. With `stride = 5` (**decided**) a training epoch (one pass over the training samples)
   uses every 5th point, i.e. one per second. Kept from the original: index-based windows with a stride.
-  **Decided (decision 19, ADR 0003 A3):** a new random offset in each epoch (offset 0–4), so that over several epochs every grid
-  point serves as a decision point and none is skipped systematically.
+  **Decided (decision 19, ADR 0003 A3):** a new offset in each epoch (offset 0–4, the grid points
+  that many 200 ms steps after each whole second); the offsets of each cycle of five epochs are a
+  seeded permutation, so every cycle uses every grid point exactly once and none is skipped
+  systematically (ADR 0005 A2).
 - **Evaluation and backtest (decided, decision 19):** `stride = 1`, a decision every 200 ms, as a live system
   would make. There is no "relevant point" to miss: the model is asked at every point.
 - Train samples are shuffled with a seed; val and test stay in time order. Data is read from per-day
   memory-mapped files and never loaded whole.
+- **Built in phase 5** (`hft.datasets.windows.WindowDataset`, ADR 0005): the representation and the
+  z-score are applied per batch; a batch holds the level block, the auxiliary block, the labels and
+  the decision times. The input configuration is the `dataset` config section.
 
 ## 8. Models (phase 6)
 

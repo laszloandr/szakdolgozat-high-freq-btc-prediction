@@ -1,0 +1,306 @@
+"""The windowed dataset: the only way models see data (phase 5; D1, D3, D4, D14; ADR 0005).
+
+Replaces the original `gpu_loaders.py`. Nothing of its logic is kept except the idea of index-based
+windows with a stride: it loaded every file onto the GPU, built labels from z-scores in half
+precision,
+split by fraction and sampled validation at random (D2, D4, D14, D15).
+
+**Decision points.** On each day of a split, row `j` of the feature cache is a valid decision point
+if the window `j-W+1 … j` lies in one continuous run of one block (>= 0) and `y[j] != -1`, which
+already keeps the horizon inside that block and the day. The row `j-W` before the window is read
+too, for `mid_return`; the edge rule puts it in the same block (decision 22).
+
+**Sampling** (decision 19, ADR 0003 A3, ADR 0005 A2).
+- `eval_points`: every valid point, in time order (val, test, the backtest).
+- `train_points(epoch)`: the points whose grid position since midnight is `offset(epoch)` modulo
+  `train_stride`. The offsets of each cycle of `train_stride` epochs are a permutation drawn from
+  (run seed, cycle), so a cycle uses every valid point exactly once. The order is shuffled from
+  (run seed, epoch).
+
+**Reading** (decision 23). `read` gathers each sample's rows from the day's memmaps, applies the
+configured price and volume representation and auxiliary columns with the same functions that
+computed the statistics (`hft.features.represent`), and z-scores them with that day's statistics
+from days D-k … D-1 (`hft.features.normalize`): per kind for the level block, per column with its
+σ floor for the auxiliary block. Computation is float64; the result is float32. Every sample keeps
+its decision time `ts[j]` (D14).
+
+The test split is read only with `allow_test=True`, which only `hft eval --final` passes (D4).
+"""
+
+import json
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import date, timedelta
+from pathlib import Path
+
+import numpy as np
+
+from hft.config import Config, DatasetConfig
+from hft.datasets.splits import Split, days
+from hft.features.normalize import Moments, ZeroSigmaError, stats_for, zscore
+from hft.features.represent import STORED_AUX, aux_column, level_block
+
+_DAY_NS = 86_400_000_000_000
+
+
+class DatasetError(RuntimeError):
+    """The caches cannot serve this dataset (missing, misaligned or inconsistent)."""
+
+
+@dataclass(frozen=True)
+class Batch:
+    """A batch of samples. `day` indexes `WindowDataset.days`; `ts` is the decision time (ns)."""
+
+    level: np.ndarray  # float32 [B, W, 4 * depth], layout [ask_p, ask_s, bid_p, bid_s] per level
+    aux: np.ndarray  # float32 [B, W, K], the configured auxiliary columns in schema order
+    y: np.ndarray  # int64 [B]: DOWN 0, FLAT 1, UP 2
+    ts: np.ndarray  # int64 [B]
+    day: np.ndarray  # int32 [B]
+
+
+Points = tuple[np.ndarray, np.ndarray]  # (day index int32, row int64)
+
+
+def _read_json(path: Path) -> dict:
+    if not path.is_file():
+        raise DatasetError(f"missing {path}")
+    return json.loads(path.read_text())
+
+
+class WindowDataset:
+    """Valid decision points of one split, their sampling, and per-batch reading."""
+
+    def __init__(
+        self,
+        cfg: Config,
+        split: Split,
+        *,
+        feature_dir: Path,
+        label_dir: Path,
+        spec: DatasetConfig | None = None,
+        allow_test: bool = False,
+    ) -> None:
+        if split is Split.WARMUP:
+            raise DatasetError("the warm-up split provides statistics only, never samples")
+        for section in ("features", "splits", "labels"):
+            if getattr(cfg, section) is None:
+                raise DatasetError(f"the {section} section is not set")
+        self.days: list[date] = days(cfg.splits, split, allow_test=allow_test)
+        spec = spec or cfg.dataset
+        if spec is None:
+            raise DatasetError("the dataset section is not set")
+        self.split = split
+        self.spec = spec
+        self.window = spec.window
+        self.stride = spec.train_stride
+        self.seed = cfg.run.seed
+        self._horizon_s, self._threshold_bps = cfg.labels.horizon_s, cfg.labels.threshold_bps
+        self.feature_dir = Path(feature_dir)
+        self.label_dir = Path(label_dir)
+
+        meta = _read_json(self.feature_dir / "meta.json")
+        self.scale = int(meta["ticks_per_unit"])
+        self.grid_ns = int(meta["grid_ms"]) * 1_000_000
+        self.depth = int(meta["depth"])
+        absent = sorted({f"{d:%Y-%m-%d}" for d in self.days} - set(meta["days"]))
+        if absent:
+            raise DatasetError(f"the feature cache has no day {', '.join(absent)}")
+        needed = {"ts", "block", "price", "size"} | (set(spec.aux) & set(STORED_AUX))
+        if missing := needed - set(meta["columns"]):
+            raise DatasetError(f"the feature cache lacks the columns {sorted(missing)}")
+        self._arrays: dict[int, dict[str, np.ndarray]] = {}
+        self._check_labels(meta)
+        self._stats = self._load_stats(cfg.features.norm_days)
+        self.floor_bound = self._floor_bound()
+        self._rows, self._first_pos = self._index()
+
+    # --- construction --------------------------------------------------------------------
+
+    def _day(self, k: int) -> dict[str, np.ndarray]:
+        """Day `k`'s cache columns as read-only memmaps, opened once."""
+        if k not in self._arrays:
+            day = self.days[k]
+            fdir = self.feature_dir / f"date={day:%Y-%m-%d}"
+            names = ["ts", "block", "price", "size"] + [c for c in self.spec.aux if c in STORED_AUX]
+            arrays = {c: np.load(fdir / f"{c}.npy", mmap_mode="r") for c in names}
+            arrays["y"] = np.load(self.label_dir / f"date={day:%Y-%m-%d}" / "y.npy", mmap_mode="r")
+            self._arrays[k] = arrays
+        return self._arrays[k]
+
+    def _check_labels(self, feature_meta: dict) -> None:
+        """D14: the label cache must belong to this feature cache, row by row."""
+        stage = _read_json(self.label_dir / "_stage.json")
+        if stage.get("inputs", {}).get("features") != self.feature_dir.name:
+            raise DatasetError(
+                f"the label cache {self.label_dir.name} was built from another feature cache "
+                f"({stage.get('inputs', {}).get('features')}), not {self.feature_dir.name}"
+            )
+        meta = _read_json(self.label_dir / "meta.json")
+        if (meta["horizon_s"], meta["threshold_bps"]) != (self._horizon_s, self._threshold_bps):
+            raise DatasetError(
+                f"the label cache has horizon {meta['horizon_s']} s and threshold "
+                f"{meta['threshold_bps']} bps; the config has {self._horizon_s} s and "
+                f"{self._threshold_bps} bps"
+            )
+        if meta["grid_ms"] != feature_meta["grid_ms"]:
+            raise DatasetError(
+                f"label grid {meta['grid_ms']} ms differs from the feature grid "
+                f"{feature_meta['grid_ms']} ms"
+            )
+        for k, day in enumerate(self.days):
+            info = meta["days"].get(f"{day:%Y-%m-%d}")
+            arrays = self._day(k)
+            ts, y = arrays["ts"], arrays["y"]
+            if (
+                info is None
+                or info["points"] != len(ts)
+                or len(y) != len(ts)
+                or info["first_ts_ns"] != int(ts[0])
+            ):
+                raise DatasetError(f"{day}: the label cache is not aligned with the feature cache")
+
+    def _load_stats(self, k: int) -> list[dict[str, Moments]]:
+        """Per day of the split, the statistics of days D-k … D-1 (D1)."""
+        cache: dict[date, dict[str, Moments]] = {}
+        out = []
+        for day in self.days:
+            for i in range(1, k + 1):
+                d = day - timedelta(days=i)
+                if d not in cache:
+                    path = self.feature_dir / "stats" / f"{d:%Y-%m-%d}.json"
+                    if path.is_file():
+                        cache[d] = {
+                            key: Moments.from_dict(v) for key, v in _read_json(path).items()
+                        }
+            stats = stats_for(day, cache, k)
+            for key in (f"price:{self.spec.price}", f"size:{self.spec.volume}"):
+                sigma = stats[key].std
+                if not np.isfinite(sigma) or sigma == 0:
+                    raise ZeroSigmaError(f"{day}: {key} σ is {sigma} over the previous {k} days")
+            out.append(stats)
+        return out
+
+    def _floor_bound(self) -> dict[str, list[str]]:
+        """Days of the split on which a configured auxiliary column's σ is below its floor."""
+        out = {}
+        for day, stats in zip(self.days, self._stats, strict=True):
+            bound = [c for c in self.spec.aux if stats[f"aux:{c}"].std < self.spec.sigma_floor[c]]
+            if bound:
+                out[f"{day:%Y-%m-%d}"] = bound
+        return out
+
+    def _index(self) -> tuple[list[np.ndarray], np.ndarray]:
+        w = self.window
+        rows, first_pos = [], []
+        for k in range(len(self.days)):
+            arrays = self._day(k)
+            block = np.asarray(arrays["block"])
+            y = np.asarray(arrays["y"])
+            n = len(block)
+            # grid position since midnight (UTC) of the day's first point
+            first_pos.append(int(arrays["ts"][0]) % _DAY_NS // self.grid_ns)
+            if n <= w:
+                rows.append(np.empty(0, np.int64))
+                continue
+            run = np.concatenate(([0], np.cumsum(block[1:] != block[:-1])))
+            j = np.arange(w, n)
+            ok = (block[j] >= 0) & (run[j - w + 1] == run[j]) & (y[j] != -1)
+            rows.append(j[ok])
+        return rows, np.array(first_pos, np.int64)
+
+    # --- sampling ------------------------------------------------------------------------
+
+    def __len__(self) -> int:
+        return int(sum(len(r) for r in self._rows))
+
+    def eval_points(self) -> Points:
+        """Every valid decision point, in time order (decision 19)."""
+        return self._concat([np.ones(len(r), bool) for r in self._rows])
+
+    def train_offset(self, epoch: int) -> int:
+        """The epoch's offset: a seeded permutation of `0 … stride-1` per cycle (ADR 0005 A2)."""
+        if epoch < 0:
+            raise ValueError(f"epoch must be non-negative, got {epoch}")
+        cycle, position = divmod(epoch, self.stride)
+        rng = np.random.default_rng(np.random.SeedSequence([self.seed, 0, cycle]))
+        return int(rng.permutation(self.stride)[position])
+
+    def train_points(self, epoch: int, *, shuffle: bool = True) -> Points:
+        """The epoch's training decision points; shuffled from (seed, epoch), or in time order."""
+        if self.split is not Split.TRAIN:
+            raise DatasetError("strided training points exist only on the train split")
+        offset = self.train_offset(epoch)
+        keep = [(self._first_pos[k] + r) % self.stride == offset for k, r in enumerate(self._rows)]
+        d, r = self._concat(keep)
+        if shuffle:
+            rng = np.random.default_rng(np.random.SeedSequence([self.seed, 1, epoch]))
+            order = rng.permutation(len(r))
+            d, r = d[order], r[order]
+        return d, r
+
+    def _concat(self, keep: list[np.ndarray]) -> Points:
+        d = [np.full(int(m.sum()), k, np.int32) for k, m in enumerate(keep)]
+        r = [rows[m] for rows, m in zip(self._rows, keep, strict=True)]
+        if not d:
+            return np.empty(0, np.int32), np.empty(0, np.int64)
+        return np.concatenate(d), np.concatenate(r)
+
+    # --- reading -------------------------------------------------------------------------
+
+    def read(self, day_idx: np.ndarray, rows: np.ndarray) -> Batch:
+        """The samples at the given points, in the given order."""
+        day_idx = np.asarray(day_idx, np.int32)
+        rows = np.asarray(rows, np.int64)
+        if len(day_idx) != len(rows):
+            raise DatasetError("day and row arrays differ in length")
+        if len(day_idx) and (day_idx.min() < 0 or day_idx.max() >= len(self.days)):
+            raise DatasetError(f"a day index lies outside 0 … {len(self.days) - 1}")
+        b, w, k_aux = len(rows), self.window, len(self.spec.aux)
+        level = np.empty((b, w, 4 * self.depth), np.float32)
+        aux = np.empty((b, w, k_aux), np.float32)
+        y = np.empty(b, np.int64)
+        ts = np.empty(b, np.int64)
+        for k in np.unique(day_idx):
+            sel = np.flatnonzero(day_idx == k)
+            level[sel], aux[sel], y[sel], ts[sel] = self._read_day(int(k), rows[sel])
+        return Batch(level=level, aux=aux, y=y, ts=ts, day=day_idx)
+
+    def batches(self, points: Points, batch_size: int) -> Iterator[Batch]:
+        """Consecutive batches of the given points, in their order."""
+        d, r = points
+        for start in range(0, len(r), batch_size):
+            yield self.read(d[start : start + batch_size], r[start : start + batch_size])
+
+    def _read_day(
+        self, k: int, rows: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        arrays, stats, spec = self._day(k), self._stats[k], self.spec
+        b, w = len(rows), self.window
+        valid = self._rows[k]
+        at = np.searchsorted(valid, rows)
+        if b and (
+            (at >= len(valid)).any() or (valid[np.minimum(at, len(valid) - 1)] != rows).any()
+        ):
+            raise DatasetError(
+                f"{self.days[k]}: a requested row is not a valid decision point (D3)"
+            )
+        offsets = (rows[:, None] + np.arange(-w, 1)).ravel()  # the window and the row before it
+        cache = {c: np.asarray(arrays[c][offsets]) for c in arrays if c not in ("ts", "y")}
+
+        raw = level_block(cache["price"], cache["size"], self.scale, spec.price, spec.volume)
+        raw = raw.reshape(b, w + 1, -1)[:, 1:]
+        level = np.empty(raw.shape, np.float32)
+        price, size = stats[f"price:{spec.price}"], stats[f"size:{spec.volume}"]
+        for cols, m in ((slice(0, None, 4), price), (slice(2, None, 4), price)):
+            level[..., cols] = zscore(raw[..., cols], m, level=True)[0]
+        for cols, m in ((slice(1, None, 4), size), (slice(3, None, 4), size)):
+            level[..., cols] = zscore(raw[..., cols], m, level=True)[0]
+
+        aux = np.empty((b, w, len(spec.aux)), np.float32)
+        for i, c in enumerate(spec.aux):
+            x = aux_column(cache, c).reshape(b, w + 1)[:, 1:]
+            aux[..., i] = zscore(x, stats[f"aux:{c}"], level=False, floor=spec.sigma_floor[c])[0]
+
+        if not (np.isfinite(level).all() and np.isfinite(aux).all()):
+            raise DatasetError(f"{self.days[k]}: a non-finite input value in a valid window")
+        return level, aux, np.asarray(arrays["y"][rows], np.int64), np.asarray(arrays["ts"][rows])

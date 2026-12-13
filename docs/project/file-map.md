@@ -34,3 +34,7 @@ decision-15 rules). Nothing of the old per-file logic was kept.
 
 Handled in phase 4: the label logic of `gpu_loaders.py` is replaced by `hft/labels/` (labels from raw
 half-tick mid, D2, D15); nothing of it was kept. `gpu_loaders.py` itself moves in phase 5.
+
+Handled in phase 5: `gpu_loaders.py` moved to `hft/datasets/windows.py` and rewritten
+(`WindowDataset`, ADR 0005). Only the idea of index-based windows with a stride was kept; the GPU
+cache, the labels, the fractional split and the random validation sampler are gone.

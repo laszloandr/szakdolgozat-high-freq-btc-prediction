@@ -26,8 +26,9 @@ The pipeline is being rebuilt as a tested, reproducible local package (`src/hft/
 [`docs/project/implementation-plan.md`](docs/project/implementation-plan.md). The package so far
 contains the configuration, the stage runner, run records, the order book ingest (`hft ingest`) and
 the causal feature stages on a 200 ms grid (`features`, `feature_report`) and the label stages
-(`label_report`, `labels`: 10-minute horizon, 20 bps threshold); windows, models and evaluation
-follow phase by phase. The original root scripts are not meant to be run.
+(`label_report`, `labels`: 10-minute horizon, 20 bps threshold) and the windowed dataset that
+reads samples from them (`hft.datasets.windows`, with `hft bench-data` for its throughput); models
+and evaluation follow phase by phase. The original root scripts are not meant to be run.
 
 ## Setup
 

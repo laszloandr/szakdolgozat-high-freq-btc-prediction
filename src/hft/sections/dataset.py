@@ -1,0 +1,57 @@
+"""The `dataset` section: how samples are read (phase 5; ADR 0002 B10, ADR 0003 A3, ADR 0005).
+
+- `window`: `W`, grid steps of input history (decision 7: 100; decision 20 open: 100 or 1500).
+- `train_stride`: decision points used per training epoch (decision 7 and 19).
+- `price`, `volume`, `aux`: the experiment's input configuration (ADR 0002 B5–B7, B10); `aux` is a
+  subset of the model auxiliary columns in schema order, `()` is the original DeepLOB.
+- `sigma_floor`: the σ floor of every model auxiliary column in its own unit (decision 15, ADR 0002
+  A18/A19); always all of them, whatever `aux` selects (ADR 0005 A4).
+"""
+
+from typing import Self
+
+from pydantic import Field, model_validator
+
+from hft.features.represent import DIAGNOSTIC_AUX, MODEL_AUX, PRICE_REPRS, VOLUME_REPRS
+from hft.sections.base import Section
+
+
+def check_input(price: str, volume: str, aux: tuple[str, ...]) -> None:
+    """One input configuration (price, volume, aux): known names, aux valid and in schema order."""
+    if price not in PRICE_REPRS:
+        raise ValueError(f"price {price!r} is not one of {PRICE_REPRS}")
+    if volume not in VOLUME_REPRS:
+        raise ValueError(f"volume {volume!r} is not one of {VOLUME_REPRS}")
+    for name in aux:
+        if name in DIAGNOSTIC_AUX:
+            raise ValueError(f"aux {name!r} is a diagnostic, never a model input (ADR 0002 A16)")
+        if name not in MODEL_AUX:
+            raise ValueError(f"aux {name!r} is unknown; one of {MODEL_AUX}")
+    if len(set(aux)) != len(aux):
+        raise ValueError(f"aux has a duplicate: {list(aux)}")
+    if list(aux) != sorted(aux, key=MODEL_AUX.index):
+        raise ValueError(f"aux must be in schema order {MODEL_AUX}, got {list(aux)}")
+
+
+class DatasetConfig(Section):
+    window: int = Field(ge=1)
+    train_stride: int = Field(ge=1)
+    price: str
+    volume: str
+    aux: tuple[str, ...] = ()
+    sigma_floor: dict[str, float]
+
+    @model_validator(mode="after")
+    def _valid(self) -> Self:
+        check_input(self.price, self.volume, self.aux)
+        missing = [c for c in MODEL_AUX if c not in self.sigma_floor]
+        extra = [c for c in self.sigma_floor if c not in MODEL_AUX]
+        if missing or extra:
+            raise ValueError(
+                f"sigma_floor needs exactly the model auxiliary columns {MODEL_AUX}; "
+                f"missing {missing}, unknown {extra}"
+            )
+        bad = {c: v for c, v in self.sigma_floor.items() if not v > 0}
+        if bad:
+            raise ValueError(f"sigma_floor values must be positive: {bad}")
+        return self

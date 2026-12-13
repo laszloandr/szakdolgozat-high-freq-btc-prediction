@@ -30,9 +30,23 @@ def _source_files(module_name: str) -> list[tuple[str, Path]]:
     return [(origin.name, origin)]
 
 
-def code_hash(stage: Stage) -> str:
+def code_modules(stage: Stage, cfg: Config) -> list[str]:
+    """The modules whose source is part of the stage's key: its declared code (default: the module
+    of `fn`) and the module that defines each config section it declares (ADR 0005 A1)."""
+    modules = set(stage.code or (stage.fn.__module__,))
+    for section in stage.config_sections:
+        value = getattr(cfg, section, None)
+        if value is None:
+            raise RunnerError(
+                f"stage {stage.name!r} needs config section {section!r}, which is not set"
+            )
+        modules.add(type(value).__module__)
+    return sorted(modules)
+
+
+def code_hash(stage: Stage, cfg: Config) -> str:
     digest = hashlib.sha256()
-    for module_name in sorted(stage.code or (stage.fn.__module__,)):
+    for module_name in code_modules(stage, cfg):
         digest.update(module_name.encode())
         for relative, path in _source_files(module_name):
             digest.update(relative.encode())
@@ -51,6 +65,7 @@ def data_identity(stage: Stage, cfg: Config) -> object:
 
 
 def stage_key(stage: Stage, cfg: Config, upstream_keys: dict[str, str]) -> str:
+    code = code_hash(stage, cfg)  # first: it refuses a declared section that is not set
     return config_hash(
         {
             "stage": stage.name,
@@ -58,7 +73,7 @@ def stage_key(stage: Stage, cfg: Config, upstream_keys: dict[str, str]) -> str:
             "seed": cfg.run.seed if stage.seeded else None,
             "inputs": {name: upstream_keys[name] for name in stage.inputs},
             "data": data_identity(stage, cfg),
-            "code": code_hash(stage),
+            "code": code,
         }
     )
 

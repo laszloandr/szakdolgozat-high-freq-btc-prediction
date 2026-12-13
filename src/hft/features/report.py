@@ -297,6 +297,5 @@ FEATURE_REPORT = Stage(
         "hft.features.normalize",
         "hft.features.represent",
         "hft.datasets.splits",
-        "hft.config",
     ),
 )

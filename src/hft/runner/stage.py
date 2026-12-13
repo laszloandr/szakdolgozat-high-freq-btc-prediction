@@ -8,7 +8,7 @@ from typing import Any
 
 import torch
 
-from hft.config import Section
+from hft.sections.base import Section
 
 
 @dataclass(frozen=True)

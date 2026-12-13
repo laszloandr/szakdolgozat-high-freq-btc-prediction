@@ -74,9 +74,9 @@ A second stage, `feature_report`, writes `report.json` and `report.md`:
 - a modelling part from warm-up and train days only, which fails if it reads a later day. It also
   holds the `net_ofi_deep` evidence (correlation with `net_ofi`, re-indexing share; ADR 0002 C3).
 
-`hft run` runs `features → feature_report → label_report → labels`; the two label stages are in 1.4.
+`hft run` runs `features → feature_report → label_report → labels`; the two label stages are in 1.3.
 
-### 1.4 The label cache and the label evidence [built, phase 4]
+### 1.3 The label cache and the label evidence [built, phase 4]
 
 - `label_report`: the evidence for the horizon and the threshold, from train days only (it fails on
   a later day): `~/hft-data/cache/label_report/<key>/report.json` and `report.md`.
@@ -87,7 +87,7 @@ A second stage, `feature_report`, writes `report.json` and `report.md`:
 - Built for every day, val and test included: a deterministic function of the raw mid, not a fit
   (ADR 0003 C2).
 
-### 1.3 Corrections to the 50-column hypothesis
+### 1.4 Corrections to the 50-column hypothesis
 
 | Hypothesis | Verified state | Why |
 |---|---|---|
@@ -112,7 +112,7 @@ flowchart TD
     C -->|"same pass"| S[("Daily statistics<br/>per representation")]
     C -->|"label_report stage, train days"| LE[("Label evidence")]
     C -->|"labels stage, 600 s, 20 bps"| Y[("Label cache")]
-    C --> R["Sample reader, phase 5<br/>windows, representation, z-score"]
+    C --> R["Sample reader, phase 5 (WindowDataset)<br/>windows, representation, z-score"]
     S --> R
     Y --> R
     R --> M["DeepLOB and baselines<br/>phases 6–7"]
@@ -413,7 +413,7 @@ horizon or threshold rebuilds only the labels:
 ~/hft-data/cache/labels/<key>/date=2026-06-01/y.npy
 ```
 
-### 2.7 Samples [planned, phase 5]
+### 2.7 Samples [built, phase 5]
 
 A sample is one decision point `t` on one day. Its input is the window of the 100 grid points ending
 at `t` (20 s); its target is the label at `t`. `W` = 100 now; `W` = 1500 (5 min) is the candidate,
@@ -421,8 +421,10 @@ decided by the phase-6 timing (ADR 0002 A20). A decision point is valid if the w
 horizon lie in one block and one UTC day and the label exists.
 
 Validation and test use every valid point, as a system deciding every 200 ms would. Training uses
-every fifth point (stride 5), with a new random offset in each epoch, so that over five epochs every
-point is used once (ADR 0003 A3). Only the days of the requested split are read, and the test days
+every fifth point (stride 5): in epoch `e` the points whose grid position since midnight is
+`offset(e)` modulo 5, that is, the points `offset × 200 ms` after each whole second. The offsets of
+each cycle of five epochs are a seeded permutation of 0–4, so every cycle uses every point exactly
+once (ADR 0003 A3, ADR 0005 A2). Only the days of the requested split are read, and the test days
 only by the final evaluation.
 
 In the example, the first usable point of block 42 is 12:00:03.200 (the point at 03.000 is its
@@ -434,14 +436,16 @@ the feature cache. The real 2026-06-01 starts at its first message, so its first
 
 ```
 day          row       decision point   window rows
-2026-06-01   216106    12:00:23.000     216007 … 216106
-2026-06-01   216111    12:00:24.000     216012 … 216111     (training: stride 5, offset 0)
+2026-06-01   216106    12:00:23.000     216007 … 216106     (training: offset 0, a whole second)
+2026-06-01   216111    12:00:24.000     216012 … 216111     (training: offset 0)
 ```
 
-**Stored: in memory only** (planned). The index is rebuilt from the block ids and the labels each
-time a dataset is created; it is cheap and depends on the stride and the epoch's offset.
+**Stored: in memory only.** The index is rebuilt from the block ids and the labels each time a
+dataset is created; the epoch's points are selected from it by the offset.
 
-### 2.8 From cache rows to model input [planned, phase 5]
+Code: `hft.datasets.windows.WindowDataset` (`eval_points`, `train_points`).
+
+### 2.8 From cache rows to model input [built, phase 5]
 
 Only now, for the samples of one batch, are the model inputs computed from the window's cache rows:
 - **Level block.** The 40 level columns in the representation the experiment chose, ordered ask
@@ -481,8 +485,8 @@ columns.
 **Stored: in memory only.** The inputs are computed for each batch and discarded after it. Nothing
 normalised is ever written to disk.
 
-Code: `hft.features.represent` and `hft.features.normalize.zscore` (built and tested); the dataset
-that calls them is planned.
+Code: `hft.datasets.windows.WindowDataset.read`, which calls `hft.features.represent` and
+`hft.features.normalize.zscore` and returns a `Batch` (level block, auxiliary block, `y`, `ts`).
 
 ### 2.9 Models and evaluation [planned, phases 6–8]
 
@@ -519,8 +523,8 @@ The file format of the predictions is set in phase 7.
 | 2.4 Grid | 47 columns per 200 ms point | feature cache, `.npy` | built |
 | 2.5 Statistics | count, mean, M2 per representation | `stats/D.json` | built |
 | 2.6 Labels | DOWN / FLAT / UP per grid point | label cache, `.npy` | built |
-| 2.7 Samples | (day, row) of each decision point | memory | phase 5 |
-| 2.8 Model input | `W` × 40 and `W` × K per sample | memory | phase 5 |
+| 2.7 Samples | (day, row) of each decision point | memory | built |
+| 2.8 Model input | `W` × 40 and `W` × K per sample | memory | built |
 | 2.9 Models and evaluation | predictions, metrics, P&L | run directory | phases 6–8 |
 
 Where this differs from the hypothesis:
@@ -544,7 +548,7 @@ Where this differs from the hypothesis:
   `aux:<column>` for each of the 8 auxiliary columns.
 - **Zero σ [built]:**
   - the level block fails the `features` stage if σ over D−5 … D−1 is 0 or not finite;
-  - auxiliary columns use `max(σ, floor)` [decided, applied in phase 5].
+  - auxiliary columns use `max(σ, floor)` [built, applied when samples are read].
 - **Floors [decided, ADR 0002 A18]:** for each of the six model auxiliary columns, half of its
   smallest 5-day rolling σ on train days. The floor is not added; it never binds on train.
   - Values from the full run: `mid_return` 5.6·10⁻⁶, `obi_l1` 0.250, `obi_l10` 0.176, `net_ofi`
@@ -552,7 +556,7 @@ Where this differs from the hypothesis:
   - Values chosen once from data, such as floors and thresholds, come from train only
     (`.claude/rules/data-separation.md`).
 
-## 4. Configuration of an experiment [decided, built in phase 5]
+## 4. Configuration of an experiment [built, phase 5: the `dataset` config section, ADR 0005]
 
 | Setting | Options | Note |
 |---|---|---|
@@ -567,18 +571,19 @@ Representations are never combined in one tensor.
 
 1. **What is persisted.** The order book store (1.1) and, since phase 3, the feature cache with its
    statistics, diagnostics and the feature report (1.2), and, since phase 4, the label evidence and
-   the label cache (1.4). All live under `~/hft-data`, outside the repo. [built]
+   the label cache (1.3). All live under `~/hft-data`, outside the repo. [built]
 2. **Built or planned.**
    - Built: ingest, store, block ids, OFI, grid cache, statistics, feature report, splits module,
-     the runner's input identity, the label evidence (`label_report`) and the labels (phase 4).
-   - Planned: sample index and per-batch transformation (phase 5), models (phase 6), training,
+     the runner's input identity, the label evidence (`label_report`) and the labels (phase 4),
+     the sample index and the per-batch transformation (phase 5).
+   - Planned: models (phase 6), training,
      evaluation and ablation (phase 7), backtest (phase 8).
 3. **Sufficient and representation-independent.** Yes, for every planned experiment: three price
    and two volume representations, six model auxiliary columns, labels for any horizon, and R1. The
    cache depends only on the grid, the depth and the gap threshold, which are part of its key. A new
    per-message aggregate needs one rebuild of about 2.5 minutes, as `net_ofi_deep` did (decision 26).
 4. **Missing, redundant or wrongly named columns.** None are missing. Four redundant columns are
-   dropped and two names corrected (1.3). Two columns are diagnostics only. `net_ofi_deep` was added
+   dropped and two names corrected (1.4). Two columns are diagnostics only. `net_ofi_deep` was added
    after this review (decision 26).
 5. **Order.** Correct as in section 2. Checks on the built code:
    - the validity review recomputed 3,000 random grid points per day from raw rows, with 0

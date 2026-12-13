@@ -9,7 +9,9 @@ the signal in a backtest that includes costs. A result is a set of metrics produ
 This project follows the lightweight data science framework in `.claude/` (see `.claude/README.md`).
 
 **State.** Refactoring in progress (`docs/project/implementation-plan.md`): phases 0–4 done (PRs
-#1–#6, the last merged 2026-12-12); phase 5 (windows, sample reading, per-batch z-score) is next.
+#1–#6, the last merged 2026-12-12); phase 5 (windows, sample reading, per-batch z-score) is built on
+`refactor/phase-5-windows` (ADR 0005): caches rebuilt under the new keys (byte-identical), the
+data path measured, the validity review passed.
 The root `*.py` and `*.ipynb` files are the original, defective pipeline. They are moved into
 `src/hft/` phase by phase (`docs/project/file-map.md`). Old metrics are invalid and are never used
 as targets or sanity checks.
@@ -30,7 +32,7 @@ as targets or sanity checks.
 |---|---|---|
 | Ingestion | built (phase 2) | `hft ingest`: Bybit archive, per day download → convert → verify → cleanup; full period ingested 2026-12-06 (583 days, ADR 0001) |
 | Quality validation | built (phases 2–3) | per-day integrity checks (warn/fail) and sequence validity in the ingest; block ids from gaps, `segment` and `valid` (`hft.data.gaps`) |
-| Transformation | features built (phase 3), labels built (phase 4) | `features` stage: 200 ms as-of grid cache, per-message OFI and interval aggregates, per-day statistics for every representation; `feature_report` stage: regime and σ evidence from train days; representations and the z-score are applied when samples are read (phase 5); `label_report` stage: horizon and threshold evidence from train days; `labels` stage: labels from raw mid in integer half-ticks, 10 minutes and 20 bps (ADR 0003 A6) |
+| Transformation | features built (phase 3), labels built (phase 4) | `features` stage: 200 ms as-of grid cache, per-message OFI and interval aggregates, per-day statistics for every representation; `feature_report` stage: regime and σ evidence from train days; representations and the z-score are applied when samples are read (phase 5); `label_report` stage: horizon and threshold evidence from train days; `labels` stage: labels from raw mid in integer half-ticks, 10 minutes and 20 bps (ADR 0003 A6); `hft.datasets.windows.WindowDataset`: valid windows, decision-19 sampling, representation and z-score per batch (phase 5, ADR 0005) |
 | Algorithm execution | planned (phases 6–7) | `Forecaster` interface, baselines, DeepLOB |
 | Evaluation | planned (phases 7–8) | metrics per day; cost-aware backtest |
 | Analysis and visualisation | planned (phase 9) | reports built from run artifacts |
@@ -66,7 +68,8 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 | Run the whole pipeline | `uv run hft run --config configs/<name>.yaml` |
 | Smoke run (synthetic days, seconds) | `./scripts/smoke` |
 | Run one step / a section | `uv run hft run --config … --from <stage> --to <stage>` |
-| List, show, compare runs | `uv run hft runs list`, `… runs show <id>`, `… runs diff <a> <b>` |
+| List, show, compare runs | `uv run hft runs list --config …`, `… runs show <id> --config …`, `… runs diff <a> <b> --config …` |
+| Data-path throughput (minutes; a tracked run) | `uv run hft bench-data --config configs/bybit-spot-btcusdt.yaml` |
 | Ingest the order book (hours; the user runs it) | `uv run hft ingest run --config configs/bybit-spot-btcusdt.yaml` |
 | Ingest one component | `uv run hft ingest download\|convert\|verify --config … --date D`, `… cleanup [--date D] [--dry-run]` |
 | Per-day ingest status | `uv run hft ingest report --config …` |
@@ -75,7 +78,7 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 
 | What | Where |
 |---|---|
-| Code | `src/hft/` (runner in `src/hft/runner/`, stage list in `src/hft/pipeline.py`) |
+| Code | `src/hft/` (runner in `src/hft/runner/`, stage list in `src/hft/pipeline.py`, one config section per module in `src/hft/sections/`) |
 | Tests | `tests/` (shared helpers in `tests/helpers.py`; synthetic book days in `tests/book_factory.py`) |
 | Configuration | `configs/` (`smoke.yaml`: synthetic days written by `scripts/smoke`, `data_root: .smoke`) |
 | Input data (immutable) | `<data_root>/lob/bybit-spot-BTCUSDT/` (`~/hft-data`), outside the repo and outside cloud-synced folders |
@@ -124,7 +127,8 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 - `docs/project/bybit-format-notes.md`: the observed format of the Bybit archive
 - `docs/project/adr/`: architecture decision records (0001: Bybit source and per-message store;
   0002: time grid, normalisation, input representations and the ablation framework;
-  0003: labels, decision points and the threshold evidence; 0004: toolchain and process decisions)
+  0003: labels, decision points and the threshold evidence; 0004: toolchain and process decisions; 0005: the windowed dataset, sample reading and the
+  data-path measurement)
 - `docs/project/evaluation-protocol.md`: splits, labels, metrics, baselines, backtest rules
 - `docs/project/file-map.md`: which original file becomes which module
 - `docs/project/modelling-logic.md`: the whole target flow from order book to result, step by step
@@ -162,7 +166,12 @@ Decided so far:
   trip (11, ADR 0003 A5); a 5-minute window as the candidate, set from the phase-6 timing (20,
   ADR 0002 A20); at the phase-4 gate, horizon 10 minutes and threshold 20 bps, the round-trip fee (ADR 0003 A6);
   they may be revisited only after the ablation (ADR 0002 C4); every evaluated model reports the
-  calibration of its probabilities (27, ADR 0002 A21).
+  calibration of its probabilities (27, ADR 0002 A21); one module per config section, so a new
+  section rebuilds no cache (28); the training offset is a seeded permutation per cycle of stride
+  epochs (19 clarified); `W` = 100 in config until the phase-6 timing; the six σ floors in config,
+  rounded as recorded (ADR 0005 A1–A4);
+- on 2026-12-13: one `dataset` config section and a global shuffle (29); the data-path measurement
+  `hft bench-data` with its settings (30) (ADR 0005 A5–A6).
 
 Still open:
 - the window of the ablation, `W` = 100 or 1500 (5 min), from the phase-6 timing; multi-scale input
