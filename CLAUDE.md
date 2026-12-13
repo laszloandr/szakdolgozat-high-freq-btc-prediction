@@ -11,7 +11,8 @@ This project follows the lightweight data science framework in `.claude/` (see `
 **State.** Refactoring in progress (`docs/project/implementation-plan.md`): phases 0–4 done (PRs
 #1–#6, the last merged 2026-12-12); phase 5 (windows, sample reading, per-batch z-score) is built on
 `refactor/phase-5-windows` (ADR 0005): caches rebuilt under the new keys (byte-identical), the
-data path measured, the validity review passed.
+data path measured, the validity review passed; the chunked-shuffle measurement
+(`hft bench-chunks`, decision 31) has its pilot, the full matrix is pending.
 The root `*.py` and `*.ipynb` files are the original, defective pipeline. They are moved into
 `src/hft/` phase by phase (`docs/project/file-map.md`). Old metrics are invalid and are never used
 as targets or sanity checks.
@@ -70,6 +71,7 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 | Run one step / a section | `uv run hft run --config … --from <stage> --to <stage>` |
 | List, show, compare runs | `uv run hft runs list --config …`, `… runs show <id> --config …`, `… runs diff <a> <b> --config …` |
 | Data-path throughput (minutes; a tracked run) | `uv run hft bench-data --config configs/bybit-spot-btcusdt.yaml` |
+| Chunked-shuffle measurement (hours with the full matrix; the user runs it) | `uv run hft bench-chunks --config configs/bybit-spot-btcusdt.yaml` |
 | Ingest the order book (hours; the user runs it) | `uv run hft ingest run --config configs/bybit-spot-btcusdt.yaml` |
 | Ingest one component | `uv run hft ingest download\|convert\|verify --config … --date D`, `… cleanup [--date D] [--dry-run]` |
 | Per-day ingest status | `uv run hft ingest report --config …` |
@@ -171,7 +173,8 @@ Decided so far:
   epochs (19 clarified); `W` = 100 in config until the phase-6 timing; the six σ floors in config,
   rounded as recorded (ADR 0005 A1–A4);
 - on 2026-12-13: one `dataset` config section and a global shuffle (29); the data-path measurement
-  `hft bench-data` with its settings (30) (ADR 0005 A5–A6).
+  `hft bench-data` with its settings (30); the chunked-shuffle measurement `hft bench-chunks` with
+  an 8 GB chunk-memory budget (31) (ADR 0005 A5–A7).
 
 Still open:
 - the window of the ablation, `W` = 100 or 1500 (5 min), from the phase-6 timing; multi-scale input

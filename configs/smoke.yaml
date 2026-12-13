@@ -62,3 +62,16 @@ bench_data:                     # tiny: the synthetic days last two minutes
        aux: [mid_return, obi_l1, obi_l10, net_ofi, absolute_ofi_sum, net_ofi_deep]}
   batches: 3
 
+bench_chunks:                   # tiny: four synthetic train days
+  split: train
+  window: 20
+  batch_size: 8
+  chunk_days: [1]
+  chunks: 3
+  repetitions: 2
+  strategies: [memmap, preload, prefetch]
+  inputs:
+    - {price: raw, volume: raw, aux: []}
+    - {price: bps, volume: log1p,
+       aux: [mid_return, obi_l1, obi_l10, net_ofi, absolute_ofi_sum, net_ofi_deep]}
+  memory_budget_gb: 8

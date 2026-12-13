@@ -95,6 +95,35 @@ at `W` = 100 and about 276 KB at `W` = 1500.
      before the run, which the bench does not call.
    - The run record lists the partitions read: train values for the measurement; val block ids and
      label existence only, to count the val decision points for the val-pass estimate.
+7. **Chunked-shuffle measurement** (developer, 2026-12-13; decision 31). `hft bench-chunks`, a
+   tracked run that measures the decision-29 fallback before anything in the data path changes:
+   - Three strategies: `memmap` (the dataset's memmaps; the OS manages the page cache), `preload`
+     (each chunk's days read into RAM before it is used) and `prefetch` (the next chunk read by a
+     background thread while the current one is consumed, so at most two chunks are held).
+   - Chunk sizes 8, 16, 32, 64 and 128 days; `W` = 100, `B` = 1024, the training stride (5); inputs
+     E0 and `bps`/`log1p`/all six auxiliary columns; 3 repetitions, each with its own seeded draw of
+     train days from the run seed; 3 consecutive chunks per setting, so a transition is measured.
+   - Memory budget 8 GB of chunk data held at once (prefetch: two chunks); a setting over it is
+     skipped and recorded as skipped. With 75–80 MB per day this skips `preload` at 128 days and
+     `prefetch` at 64 and 128. The memmap strategy holds nothing explicitly.
+   - Every strategy and input of one repetition and chunk size reads the same samples in the same
+     order (the epoch-0 training points of the chunk's days, shuffled within the chunk; recorded as
+     `order_sha256`); a test checks that the three strategies return identical batches.
+   - Each setting starts cold: every file of its days is evicted from the page cache
+     (`msync(MS_INVALIDATE)`, no root rights needed) and the record shows the resident fraction
+     after eviction. `preload` and `prefetch` read with `F_NOCACHE`, so their copy is the only one.
+   - The clock runs from the first load to the last batch, so the initial load and every transition
+     count. Recorded: samples/s, estimated epoch (for `prefetch` the first load counts once per
+     epoch), batch latency p50/p95/p99, per chunk the load, wait and consume times, peak RSS, the
+     lifetime maximum physical footprint, the process's physical disk reads, and, sampled every
+     0.25 s from the parent, memory pressure, swap in use and free memory; system-wide paging and
+     disk-read deltas.
+   - Data-only throughput is what is measured. For `prefetch` the record adds the model time per
+     batch at which every later load would be hidden (`hide_loads_with_model_s_per_batch`); the
+     real model time comes from the phase-6 timing.
+   - Preloaded arrays are never written to disk; each setting's worker process holds them and ends.
+     The production data path (`windows.py`) is unchanged; the worker serves RAM arrays through a
+     subclass that only overrides where a day's columns come from.
 
 ## B. Design (part of the approved plan)
 
@@ -188,6 +217,37 @@ Readings:
   points) and the memmap pages the process touched.
 - Whether to change anything (day-chunked shuffle, decision 29; reading several days per call;
   a smaller index) is for the developer to decide after this review; nothing is optimised yet.
+
+## Chunked shuffle, pilot (2026-12-13, run `20261213T153456Z-e0dee1`)
+
+The `C` = 8 pilot of A7 (one repetition, both inputs, all three strategies; 24 train days, 2.06
+million samples per setting; 217 s in all; provisional). Every setting started with 0 % of its
+files resident.
+
+| Input | Strategy | Samples/s | Data-path epoch (min) | Batch p50 / p95 / p99 (ms) | Load per chunk (s) | Consume per chunk (s) | Footprint max (GB) | Peak RSS (GB) | Process disk read (GB) |
+|---|---|---|---|---|---|---|---|---|---|
+| E0 | memmap | 75,295 | 8.6 | 8.9 / 15.5 / 162.5 | – | 9.1 | 3.84 | 6.57 | 1.78 |
+| E0 | preload | 107,995 | 6.0 | 9.1 / 9.6 / 11.6 | 0.17 | 6.2 | 4.50 | 5.44 | 1.80 |
+| E0 | prefetch | 109,687 | 5.8 | 9.2 / 9.7 / 11.1 | 0.17 (hidden after the first) | 6.2 | 4.89 | 5.84 | 1.80 |
+| max | memmap | 42,395 | 15.2 | 20.7 / 22.6 / 122.5 | – | 16.2 | 3.84 | 5.79 | 1.91 |
+| max | preload | 48,567 | 13.3 | 20.7 / 21.3 / 21.8 | 0.19 | 13.9 | 4.33 | 5.28 | 1.93 |
+| max | prefetch | 48,707 | 13.2 | 20.8 / 21.5 / 22.6 | 0.19 (hidden after the first) | 14.0 | 4.95 | 5.90 | 1.93 |
+
+Readings (pilot only; one draw of days):
+- A chunked shuffle of 8 days removes the bottleneck of the global shuffle: 37–53 times the
+  global-shuffle throughput of the table above (2,033 and 1,425 samples/s).
+- Every strategy reads each byte once from disk (process reads equal the 24 days' files). The
+  memmap strategy loses 30 % (E0) and 13 % (max) to first-touch page faults, which show in its
+  p99 latency, not in more I/O.
+- Loading a chunk costs about 3 % of consuming it, at 4 GB/s or more. Prefetching hides that 3 %
+  after the first chunk (wait 0 s); data-only it gains 0.3–1.6 % over `preload`.
+- Memory pressure stayed normal and swap did not grow in any setting. The footprint of about
+  3.8 GB without any chunk is the index and the epoch's points; a chunk of 8 days adds 0.6 GB
+  (`preload`) or 1.2 GB (`prefetch`).
+- Load and consume time both grow linearly with the number of days in a chunk, so their ratio
+  does not depend on `C`. What a larger `C` can change is the reading cost per batch, because a
+  batch then spans more days (warm reads above: 9.6 ms from 1 day, 18.4 ms from 452 days for E0),
+  and the memmap page cache once a chunk approaches the free memory.
 
 ## C. Validity review (2026-12-13)
 

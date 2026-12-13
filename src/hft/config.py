@@ -19,6 +19,7 @@ import yaml
 from pydantic import BaseModel, ValidationError, model_validator
 
 from hft.sections.base import Section
+from hft.sections.bench_chunks import BenchChunksConfig
 from hft.sections.bench_data import BenchDataConfig, BenchInput
 from hft.sections.dataset import DatasetConfig
 from hft.sections.feature_report import FeatureReportConfig
@@ -30,6 +31,7 @@ from hft.sections.run import RunConfig
 from hft.sections.splits import DateRange, SplitsConfig
 
 __all__ = [
+    "BenchChunksConfig",
     "BenchDataConfig",
     "BenchInput",
     "ChecksConfig",
@@ -68,6 +70,7 @@ class Config(Section):
     labels: LabelsConfig | None = None
     dataset: DatasetConfig | None = None
     bench_data: BenchDataConfig | None = None
+    bench_chunks: BenchChunksConfig | None = None
 
     @model_validator(mode="after")
     def _cross_sections(self) -> Self:
@@ -99,8 +102,9 @@ class Config(Section):
     def _check_dataset(self) -> None:
         """The dataset reads the feature and label caches of these sections, and its windows,
         horizons and strides must fit inside the embargo (D4; evaluation-protocol.md)."""
-        if self.bench_data is not None and self.dataset is None:
-            raise ValueError("bench_data needs the dataset section")
+        for bench in ("bench_data", "bench_chunks"):
+            if getattr(self, bench) is not None and self.dataset is None:
+                raise ValueError(f"{bench} needs the dataset section")
         d = self.dataset
         if d is None:
             return
@@ -115,6 +119,14 @@ class Config(Section):
                 f"the embargo ({self.splits.embargo_days} day(s)) is shorter than window + horizon "
                 f"+ stride ({span_ms / 1000:g} s)"
             )
+        b = self.bench_chunks
+        if b is not None:
+            train_days = (self.splits.train[1] - self.splits.train[0]).days + 1
+            if max(b.chunk_days) * b.chunks > train_days:
+                raise ValueError(
+                    f"bench_chunks needs {max(b.chunk_days)} x {b.chunks} distinct train days; "
+                    f"the train split has {train_days}"
+                )
 
 
 _ENV_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")

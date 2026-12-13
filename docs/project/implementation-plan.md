@@ -52,6 +52,8 @@ Status:
     global shuffle is 49–54 times slower than time order; first-touch page faults of the memmaps
     set the limit (ADR 0005, Measured); the reviewer's re-check passed;
   - still to do: the developer's decision on the data path (the decision-29 fallback).
+  - the chunked-shuffle measurement `hft bench-chunks` is built (decision 31, ADR 0005 A7); pilot
+    run `20261213T153456Z-e0dee1` (`C` = 8); the full matrix is the developer's run.
 - Earlier steps:
   - Decisions 7 (phase-3 values), 8 and 13 were taken on 2026-12-06.
   - Proposals 14–20 were recorded on 2026-12-07 (§6).
@@ -247,6 +249,8 @@ src/hft/
     windows.py     WindowDataset over memmapped day caches; valid-index construction; applies the
                    representation and z-score per batch (decision 23)
     bench.py       hft bench-data: data-path throughput as a tracked run (decision 30)
+    chunk_bench.py hft bench-chunks: chunked shuffle by memmap, preload or prefetch (decision 31)
+    probes.py      macOS memory, paging, disk and page-cache probes for the measurements
   sections/        one pydantic model per config section (decision 28); hft.config aggregates
   models/
     base.py        Forecaster protocol + DataSpec
@@ -857,6 +861,7 @@ Recommendations are marked. Values are never chosen in code (`.claude/rules/conf
 | 28 | Config sections and cache keys (phase 5) | **Decided 2026-12-12 (ADR 0005 A1):** one module per config section under `hft.sections`; a stage's key covers the modules of the sections it declares, and no stage hashes `hft.config`. Every stage key changes once (one rebuild with identical values); later sections change no existing key. Rejected: a rebuild in every phase that adds a section. |
 | 29 | Dataset config (phase 5) | **Decided 2026-12-13 (ADR 0005 A5):** one `dataset` section with `window`, `train_stride`, `price`, `volume`, `aux` and `sigma_floor`; one seeded global shuffle over the train days per epoch (a day-chunked shuffle only if the measurement shows the disk is the bottleneck). |
 | 30 | Data-path measurement (phase 5) | **Decided 2026-12-13 (ADR 0005 A6):** `hft bench-data`, a tracked run; windows 100 and 1500, batch sizes 256 and 1024, sequential and shuffled order over the same decision points (same stride), inputs E0 and `bps`/`log1p`/all six auxiliary columns, 50 batches per setting; samples/s, MB/s, latency p50/p95/p99, peak memory (`ru_maxrss` in bytes), estimated epoch and val-pass time of the data path, hardware, active inputs. |
+| 31 | Chunked-shuffle measurement (phase 5) | **Decided 2026-12-13 (ADR 0005 A7):** `hft bench-chunks`, a tracked run; strategies memmap, preload and prefetch (double buffering); chunks of 8, 16, 32, 64 and 128 days, `W` = 100, `B` = 1024, stride 5, inputs E0 and the six-aux input; 3 repetitions with seeded draws of train days, 3 consecutive chunks each; an 8 GB budget for chunk data held at once (settings over it are skipped); every setting starts with its files evicted from the page cache; the production data path stays unchanged until the results are reviewed. Pilot (`C` = 8): run `20261213T153456Z-e0dee1`. |
 
 ---
 

@@ -91,3 +91,16 @@ bench_data:                     # `hft bench-data`: data-path throughput (ADR 00
        aux: [mid_return, obi_l1, obi_l10, net_ofi, absolute_ofi_sum, net_ofi_deep]}
   batches: 50                   # per setting
 
+bench_chunks:                   # `hft bench-chunks`: chunked shuffle (ADR 0005 A7, developer 2026-12-13)
+  split: train
+  window: 100
+  batch_size: 1024
+  chunk_days: [8, 16, 32, 64, 128]
+  chunks: 3                     # consecutive chunks per setting, so prefetching can show
+  repetitions: 3                # each with its own seeded draw of train days
+  strategies: [memmap, preload, prefetch]
+  inputs:                       # E0 and the most expensive input
+    - {price: raw, volume: raw, aux: []}
+    - {price: bps, volume: log1p,
+       aux: [mid_return, obi_l1, obi_l10, net_ofi, absolute_ofi_sum, net_ofi_deep]}
+  memory_budget_gb: 8           # chunk data held in RAM at once (prefetch: two chunks)
