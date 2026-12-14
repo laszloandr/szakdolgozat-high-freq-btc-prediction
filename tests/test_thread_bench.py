@@ -91,7 +91,8 @@ def test_the_real_config_holds_the_decided_values(tmp_path, monkeypatch):
     b = load_config(REPO / "configs" / "bybit-spot-btcusdt.yaml").bench_threads
     assert b.threads == (1, 2, 4, 8) and b.inline_reference is True
     assert (b.queue_depth, b.chunks, b.repetitions) == (16, 2, 3)
-    assert (b.window, b.batch_size) == (100, 1024)
+    # the rerun after ADR 0005 A10 at the decided window (decision 20, developer 2026-12-14)
+    assert (b.window, b.batch_size) == (1500, 1024)
 
 
 # --- the worker -------------------------------------------------------------------------------

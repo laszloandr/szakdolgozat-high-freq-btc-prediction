@@ -81,7 +81,7 @@ Short definitions; the sections below give the details. Units in brackets.
 | price representation | What a price column means: `raw` (the price), `ticks` (signed distance from the mid in ticks) or `bps` (signed distance from the mid in basis points). |
 | volume representation | What a size column means: `raw` (BTC) or `log1p` (`log(1 + size)`). |
 | bps (basis point) | 0.01 % = 10⁻⁴. |
-| window `W` | The input history of a sample: `W` = 100 grid points (20 s) now; `W` = 1500 (5 min) is the candidate, set before E0 from the phase-6 timing (decision 20, ADR 0002 A20). |
+| window `W` | The input history of a sample: `W` = 1500 grid points (5 min), decided on 2026-12-14 (decision 20, ADR 0002 A20); the paper uses 100 (20 s). |
 
 **Normalisation**
 
@@ -456,11 +456,11 @@ Kept from the original: three classes by a threshold on the forward return.
 ## 7. Samples (built, phase 5)
 
 **One sample** consists of:
-- input: the last `W = 100` grid points before and including `t`, i.e. 20 s of history: a 100 × 40
-  level block (**decided**) and, if configured, a 100 × K auxiliary block (section 4.2). `W` = 100
-  is the paper's value. A 5-minute window (`W` = 1500) is the candidate: in phase 6, before E0, one
-  run is timed with each, and the developer sets the window for the whole ablation (decision 20,
-  ADR 0002 A20). A coarser grid and a multi-scale second input are dropped;
+- input: the last `W = 1500` grid points before and including `t`, i.e. 5 minutes of history: a
+  1500 × 40 level block (**decided**) and, if configured, a 1500 × K auxiliary block (section 4.2).
+  The paper uses `W` = 100 (20 s); the developer chose the 5-minute window for the whole ablation
+  on 2026-12-14 (decision 20, ADR 0002 A20). A coarser grid and a multi-scale second input are
+  dropped;
 - target: the label at `t` (section 5);
 - the timestamp `t`, which travels with the prediction.
 

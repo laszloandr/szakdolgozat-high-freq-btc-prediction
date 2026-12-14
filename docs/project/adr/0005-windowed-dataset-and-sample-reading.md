@@ -56,7 +56,8 @@ at `W` = 100 and about 276 KB at `W` = 1500.
    training order is shuffled from `SeedSequence([run seed, 1, e])`. This clarifies ADR 0003 A3.
    Rejected: independent draws per epoch.
 3. **`W` = 100 in the real config (2026-12-12).** The decision-7 value; decision 20 (100 or 1500)
-   stays open until the phase-6 timing. The code is tested with both.
+   stays open until the phase-6 timing. The code is tested with both. **Superseded 2026-12-14:** the
+   developer decided `W` = 1500 (ADR 0002 A20); the real config holds 1500.
 4. **σ floors in config: the rounded values of ADR 0002 A18/A19, all six always (2026-12-12).**
    `mid_return` 5.6·10⁻⁶, `obi_l1` 0.250, `obi_l10` 0.176, `net_ofi` 0.088 BTC,
    `absolute_ofi_sum` 0.078 BTC, `net_ofi_deep` 0.179 BTC. Evidence: feature report `3f7688…`
@@ -240,8 +241,8 @@ at `W` = 100 and about 276 KB at `W` = 1500.
       283 MB each at `W` = 1500 (`B` = 1024, six aux). Measured peaks below.
     - **Evaluation (phase 7).** Val and test passes read every point in time order; they will go
       through chunks of consecutive days with the same mechanism (planned, built in phase 7).
-    - `W` = 1500 is the main case of the measurements; decision 20 stays open until the phase-6
-      timing.
+    - `W` = 1500 is the main case of the measurements; the developer decided it for the ablation
+      on the same day (decision 20, ADR 0002 A20).
     - Rejected: vectorising the per-window path across days (A9's plan; 20–25 % at `W` = 100,
       nothing at 1500, and a batch-sized float64 working set of about 1.5 GB per thread at 1500);
       worker processes (each would need its own chunk or shared memory; decision 32 keeps threads).

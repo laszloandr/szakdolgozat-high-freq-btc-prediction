@@ -161,14 +161,15 @@ def test_bench_needs_the_dataset_section(tmp_path):
 
 
 def test_real_and_smoke_configs_hold_the_decided_dataset_values(tmp_path, monkeypatch):
-    # ADR 0005 A3, A4: W = 100 for now; the rounded floors of ADR 0002 A18/A19
+    # decision 20 (ADR 0002 A20, 2026-12-14): W = 1500; the rounded floors of ADR 0002 A18/A19
     monkeypatch.chdir(tmp_path)
     for name in ("bybit-spot-btcusdt.yaml", "smoke.yaml"):
         cfg = load_config(REPO / "configs" / name)
         assert cfg.dataset.sigma_floor == FLOORS, name
         assert cfg.dataset.train_stride == 5, name
     real = load_config(REPO / "configs" / "bybit-spot-btcusdt.yaml")
-    assert real.dataset.window == 100
+    assert real.dataset.window == 1500
+    assert real.bench_threads.window == 1500
     assert real.dataset.train_chunk_days == 64  # ADR 0005 A8
     assert (real.dataset.price, real.dataset.volume, real.dataset.aux) == ("raw", "raw", ())
     assert real.bench_data.windows == (100, 1500)

@@ -188,11 +188,10 @@ Decided so far:
   timing and the phase-7 trainer; vectorise `read()` first if threads scale poorly; no
   free-threaded Python, no MPS preprocessing (32, ADR 0005 A9);
 - on 2026-12-14: every row of a loaded chunk normalised once on the producer threads, a batch
-  gathering its windows, instead of vectorising `read()` across days (ADR 0005 A10).
+  gathering its windows, instead of vectorising `read()` across days (ADR 0005 A10); the window of
+  the ablation, `W` = 1500 (5 minutes; 20, ADR 0002 A20).
 
 Still open:
-- the window of the ablation, `W` = 100 or 1500 (5 min), from the phase-6 timing; multi-scale input
-  and a coarser grid are dropped (20, ADR 0002 A20);
 - margin, confidence level and block length of the ablation's retention rule (24): deferred; the
   plan for E0 must ask for them before any ablation run;
 - LSTM dropout, batch size;

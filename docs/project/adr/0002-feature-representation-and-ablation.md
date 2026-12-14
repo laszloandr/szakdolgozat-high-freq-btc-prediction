@@ -301,7 +301,8 @@ so.
       vector costs about 1 GB per level and one experiment per column choice; the larger LSTM input
       itself would be negligible, because the auxiliary block bypasses the convolutions (B7).
 
-20. **Window length (decision 20, 2026-12-12): a 5-minute window is the candidate; timing decides.**
+20. **Window length (decision 20, 2026-12-12): a 5-minute window is the candidate; timing decides.
+    Decided 2026-12-14: `W` = 1500 (below).**
     - **Why.** With a horizon of several minutes, 20 s of history may say little about where the
       price goes. Of the ways to show the model more history (a longer window on the 200 ms grid, a
       coarser grid, a coarse second branch, summary columns), the developer keeps only the first.
@@ -324,6 +325,13 @@ so.
       - The embargo check (phase 5) must cover window + horizon + stride; one embargo day does.
     - **Rejected by the developer:** a coarser grid for a longer window, a multi-scale second
       branch, and summary columns of the longer past.
+    - **Decided by the developer on 2026-12-14: `W` = 1500 (5 minutes) for the ablation.** Taken
+      before the phase-6 timing, once the data path no longer limited it: with every row of a chunk
+      normalised once (ADR 0005 A10), an epoch's data path at `W` = 1500 takes about 15 minutes on
+      one thread and 5.5 on four. The phase-6 timing still measures the time per run at
+      `W` = 1500, for the ablation's budget and for decision 32; whether it also times `W` = 100 is
+      settled in the phase-6 plan. The real config holds `W` = 1500 (it held 100 since ADR 0005
+      A3). The code keeps working for any `W`.
 
 21. **Calibration of the predicted probabilities (decision 27, 2026-12-12): reported for every
     evaluated model.**
@@ -484,7 +492,6 @@ features end up in the final model is decided by the experiments in B8.
 | # | Decision | What it is |
 |---|---|---|
 | 24 | margin, confidence level and block length of the retention rule | A14; asked in the E0 plan |
-| 20 | window `W`: 100 or 1500 | after the phase-6 timing (A20) |
 | — | latency, sizing, streak length, batch size, LSTM dropout | open; horizon, threshold and fee set in ADR 0003 A5–A6 |
 
 ## Consequences

@@ -67,7 +67,7 @@ labels:                         # phase-4 gate, 2026-12-12 (ADR 0003 A6), from t
   # is also 20 bps, but the value here comes from the fee and the evidence, not from it
 
 dataset:                        # phase 5; how samples are read (ADR 0005)
-  window: 100                   # W in grid steps = 20 s (decision 7); decision 20 open: 100 or 1500
+  window: 1500                  # W in grid steps = 5 min; decision 20, developer 2026-12-14 (ADR 0002 A20)
   train_stride: 5               # decision 7, 19: every 5th point per epoch, offset permuted per cycle
   train_chunk_days: 64          # ADR 0005 A8: the largest chunk of preloaded train days; 452 days -> 8 chunks of 56-57
   price: raw                    # experiment input (ADR 0002 B5); raw/raw/() is E0
@@ -108,7 +108,7 @@ bench_chunks:                   # `hft bench-chunks`: chunked shuffle (ADR 0005 
 
 bench_threads:                  # `hft bench-threads`: batch preparation on threads (ADR 0005 A9, developer 2026-12-14)
   split: train
-  window: 100
+  window: 1500                  # the decided W (decision 20); run 20261214T163504Z-576a6f used 100
   batch_size: 1024
   threads: [1, 2, 4, 8]
   inline_reference: true        # the batches computed in the calling thread, without the pool

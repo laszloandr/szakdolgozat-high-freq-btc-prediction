@@ -415,9 +415,9 @@ horizon or threshold rebuilds only the labels:
 
 ### 2.7 Samples [built, phase 5]
 
-A sample is one decision point `t` on one day. Its input is the window of the 100 grid points ending
-at `t` (20 s); its target is the label at `t`. `W` = 100 now; `W` = 1500 (5 min) is the candidate,
-decided by the phase-6 timing (ADR 0002 A20). A decision point is valid if the whole window and the
+A sample is one decision point `t` on one day. Its input is the window of the 1500 grid points
+ending at `t` (5 min, decided 2026-12-14; the paper uses 100, 20 s); its target is the label at `t`
+(ADR 0002 A20). A decision point is valid if the whole window and the
 horizon lie in one block and one UTC day and the label exists.
 
 Validation and test use every valid point, as a system deciding every 200 ms would. Training uses
@@ -468,7 +468,7 @@ Only now, for the samples of one batch, are the model inputs computed from the w
 - **Scaling.** Every column is z-scored with day D's statistics from D−5 … D−1. For an auxiliary
   column σ is at least the column's floor, so an unusually quiet stretch cannot blow its values up.
 
-For one sample the output is a `W` × 40 level block and a `W` × K auxiliary block (`W` = 100 now,
+For one sample the output is a `W` × 40 level block and a `W` × K auxiliary block (`W` = 1500,
 K ≤ 6), where K is the number of chosen auxiliary columns (0 for the original DeepLOB). The functions are the ones that
 computed the statistics in 2.5, so the statistics and the inputs cannot disagree.
 
@@ -487,7 +487,7 @@ volume `log1p` and auxiliary columns `obi_l1` and `net_ofi`, scaled with the rea
 
 Neither floor binds here: `obi_l1`'s floor is 0.250 and `net_ofi`'s 0.088, both below the σ.
 
-A batch stacks such rows into float32 arrays: 100 rows per sample, 40 level columns and K auxiliary
+A batch stacks such rows into float32 arrays: `W` = 1500 rows per sample, 40 level columns and K auxiliary
 columns.
 
 **Stored: in memory only.** Nothing normalised is ever written to disk. In training, loading a chunk
@@ -630,8 +630,6 @@ Representations are never combined in one tensor.
   only after the ablation (ADR 0002 C4).
 - **Decision 19:** decided (ADR 0003 A3): stride 5 with a seeded per-epoch offset in training, every
   point in evaluation; built in phase 5.
-- **Decision 20:** `W` = 1500 is the candidate against `W` = 100; the phase-6 timing decides;
-  multi-scale input and a coarser grid are dropped (ADR 0002 A20).
 - **Decision 32:** the thread count and queue depth of batch preparation, from the phase-5 thread
   measurement and the phase-6 timing (ADR 0005 A9).
 - **Decision 11:** fee decided (0.1 % per side, 20 bps round trip, ADR 0003 A5); latency, sizing and
