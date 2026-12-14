@@ -484,8 +484,12 @@ which of them become samples:
   systematically (ADR 0005 A2).
 - **Evaluation and backtest (decided, decision 19):** `stride = 1`, a decision every 200 ms, as a live system
   would make. There is no "relevant point" to miss: the model is asked at every point.
-- Train samples are shuffled with a seed; val and test stay in time order. Data is read from per-day
-  memory-mapped files and never loaded whole.
+- Train samples are shuffled with a seed, within chunks of at most 64 days (ADR 0005 A8): each
+  epoch permutes the train days, splits them into 8 even chunks (452 days: 4 × 57, 4 × 56), reads a
+  chunk's days into RAM and shuffles their points; a global shuffle over memory-mapped files was
+  disk-bound (5.3 hours per epoch of the data path). Val and test stay in time order and are read
+  from the memory-mapped files. Training batches are prepared on CPU threads that share the chunk,
+  in order, so the batches do not depend on the thread count (ADR 0005 A9).
 - **Built in phase 5** (`hft.datasets.windows.WindowDataset`, ADR 0005): the representation and the
   z-score are applied per batch; a batch holds the level block, the auxiliary block, the labels and
   the decision times. The input configuration is the `dataset` config section.

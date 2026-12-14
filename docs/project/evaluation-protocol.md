@@ -69,7 +69,9 @@ y    = UP if r > +threshold, DOWN if r < -threshold, else FLAT
   UTC day, decision 6).
 - Training may subsample decision points with a stride; with decision 19 the offset changes per
   epoch: the offsets of each cycle of `stride` epochs are a seeded permutation, so every point is
-  used exactly once per cycle (ADR 0005 A2).
+  used exactly once per cycle (ADR 0005 A2). The order within an epoch is a seeded shuffle inside
+  chunks of at most 64 train days (ADR 0005 A8); it changes which points share a batch, never which
+  points are used. Batch content does not depend on the number of threads that prepare it (A9).
 - val and test metrics use **every** valid decision point (decision 19). A valid point needs its
   label, so the next horizon must stay in one block and one day: the metrics describe the labelled
   population, which every report states.
@@ -153,7 +155,8 @@ Rules:
 - "raw" is before the causal z-score; every variant gets the same normalisation.
 - Held equal:
   - architecture (decision 25);
-  - splits, horizon, threshold, window, strides, `norm_scope` and `k`;
+  - splits, horizon, threshold, window, strides, the training chunk size (`train_chunk_days`,
+    ADR 0005 A8), `norm_scope` and `k`;
   - optimizer, learning rate, batch size, early stopping and training budget;
   - seeds and metrics.
 

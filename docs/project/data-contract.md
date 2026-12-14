@@ -210,8 +210,20 @@ class WindowDataset:                      # hft.datasets.windows
     floor_bound: dict[str, list[str]]     # day -> auxiliary columns whose σ floor binds
     def __len__(self) -> int: ...         # number of valid decision points
     def eval_points(self) -> Points: ...  # every valid point, time order (val, test, backtest)
-    def train_points(self, epoch: int, *, shuffle: bool = True) -> Points: ...
-    def read(self, day: np.ndarray, row: np.ndarray) -> Batch: ...
+    def train_points(self, epoch: int, *, shuffle: bool = True) -> Points: ...  # bench-data only
+    def train_chunks(self, epoch: int) -> list[TrainChunk]: ...  # the training order (ADR 0005 A8)
+    def load_chunk(self, days: np.ndarray) -> ChunkData: ...     # a chunk's days in RAM, read-only
+    def files(self, k: int) -> dict[str, Path]: ...               # the files day k reads
+    def read(self, day: np.ndarray, row: np.ndarray, data: ChunkData | None = None) -> Batch: ...
+
+@dataclass(frozen=True)
+class TrainChunk:
+    days: np.ndarray    # sorted day indices; ceil(n / train_chunk_days) even chunks per epoch
+    day_idx: np.ndarray # int32 [samples], shuffled within the chunk from (seed, epoch, chunk)
+    rows: np.ndarray    # int64 [samples]
+
+def produce(ds, chunks, batch_size, *, threads, queue_depth, stats=None) -> Iterator[Batch]: ...
+                                          # hft.datasets.producer: batches on threads, in order (A9)
 
 @dataclass(frozen=True)
 class Batch:
@@ -223,6 +235,7 @@ class Batch:
 ```
 
 The input configuration comes from the `dataset` config section: `window`, `train_stride`,
+`train_chunk_days`,
 `price`, `volume`, `aux` and `sigma_floor` (ADR 0005 A5). Phase 6 fills the model's `DataSpec`
 from it:
 
@@ -290,11 +303,14 @@ The labels are `y.npy` int8 in the separate `labels/` cache, where `-1` means no
   `W` windows; the stride only decides which points become decision points. With decision 19, train
   uses a per-epoch offset on the grid position since midnight, a seeded permutation per cycle of
   `stride` epochs (ADR 0005 A2), and val, test and the backtest use every valid point.
-- The arrays stay memmaps; the whole array is never moved to the device. The train days (about
-  37 GB) exceed the 24 GB of memory, so random windows are read from disk. Data-path throughput is
-  measured in phase 5 before any optimisation (`hft bench-data`, ADR 0005 A6); training time per run
-  is measured in phase 6 before E0 (ADR 0002 A20); Parquet or a day-shuffle is considered only if
-  the disk turns out to be the bottleneck.
+- Evaluation reads the memmaps in time order; the whole array is never moved to the device. The
+  train days (about 37 GB) exceed the 24 GB of memory, and a global shuffle over them was
+  disk-bound (`hft bench-data`, ADR 0005 Measured). Training therefore reads a seeded permutation of
+  the train days in chunks of at most `train_chunk_days` (64) days, each read into RAM before use
+  (`load_chunk`, past the page cache) and shuffled within (ADR 0005 A8, measured by
+  `hft bench-chunks`). Batches are prepared on a thread pool sharing the chunk and handed out in
+  order (`hft.datasets.producer`, ADR 0005 A9, measured by `hft bench-threads`). Training time per
+  run is measured in phase 6 before E0 (ADR 0002 A20).
 - Building a dataset checks that the label cache belongs to the feature cache (`_stage.json`), has
   the same grid and, per day, the same number of points and first `ts`; it refuses the warm-up
   split, and a zero level σ (ADR 0005 B4).

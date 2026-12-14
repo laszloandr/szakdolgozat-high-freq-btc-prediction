@@ -71,7 +71,7 @@ at `W` = 100 and about 276 KB at `W` = 1500.
      `price`, `volume` and `aux` into a phase-6 model section.
    - The training order is one seeded shuffle over all train days per epoch. A day-chunked shuffle
      is considered only if the measurement shows the disk to be the bottleneck, and then as the
-     developer's decision.
+     developer's decision. **Superseded by A8** (the measurement showed exactly that).
 6. **The data-path measurement, `hft bench-data` (2026-12-13).**
    - A tracked run of kind `bench` (run record, `metrics.json`); not a pipeline stage.
    - Config section `bench_data`: split `train`; windows 100 and 1500; batch sizes 256 and 1024
@@ -124,6 +124,85 @@ at `W` = 100 and about 276 KB at `W` = 1500.
    - Preloaded arrays are never written to disk; each setting's worker process holds them and ends.
      The production data path (`windows.py`) is unchanged; the worker serves RAM arrays through a
      subclass that only overrides where a day's columns come from.
+   - The 8 GB was meant by the developer as a target for the held chunk data, not as a hard limit;
+     the code implemented it as a skip limit, as the request worded it ("skipping configurations that
+     exceed a safe memory budget"). The skipped settings are listed with the full run below.
+8. **Chunked shuffle with explicit preload, 64 days a chunk** (developer, 2026-12-13; amends A5
+   and decision 29). Evidence: the full run below.
+   - Each training epoch draws a seeded permutation of the train days and cuts it into chunks of
+     64 days. A chunk's days are read into RAM before they are used (`preload`). The epoch's training
+     points of those days (decision 19, the per-epoch offset unchanged) are shuffled within the
+     chunk and read in batches; then the next chunk replaces it.
+   - **Remainder** (developer, 2026-12-14): 64 is the largest chunk, not a fixed size. The days are
+     split into ⌈n / 64⌉ chunks as evenly as possible, so 452 train days give 8 chunks, 4 of 57 and 4
+     of 56 days. Rejected: 7 × 64 and a last chunk of 4 days (about 1 % of the epoch's samples mixed
+     from 4 days only); 6 × 64 and a last chunk of 68 (more memory than decided).
+   - **Config key** (developer, 2026-12-14): `dataset.train_chunk_days: 64`.
+   - Val, test and the backtest keep reading every point in time order (B2); the chunks only
+     concern training.
+   - No `prefetch`: loading costs 2–3 % of consuming a chunk at every size, and prefetching gained
+     at most 1.6 % for twice the chunk memory. A training step that adds model time makes the share
+     of loading smaller still.
+   - 64 days rather than 8: a batch mixes samples from 64 days instead of 8, for 14 % (E0) and 13 %
+     (max) less data-path throughput, about 1 and 2 minutes per epoch. Held chunk data about 4.8 GB
+     (E0) or 5.1 GB (max); measured process footprint 8.6 GB with the index and the epoch's points.
+     The measured alternative, if training memory beside the model turns out tight in the phase-6
+     timing, is 32 days (footprint 6.4 GB, epoch 6.2 / 14.0 minutes); that would again be the
+     developer's decision.
+   - The chunk size becomes a config value of the `dataset` section (the implementation plan names
+     the key and the remainder rule).
+   - Holding 64 days in memory goes beyond the earlier machine-limit note "at most one day in
+     memory", which was written for processing the order book store; that note is narrowed in
+     `CLAUDE.md`.
+   - Rejected: the global shuffle (5.3 and 7.6 hours per epoch of the data path, disk-bound);
+     chunks read through the memmaps (28–39 % slower for E0, 15–17 % for max, p99 up to 0.2 s, and
+     10–14 % of the bytes read twice at 128 days); `prefetch` (above); 8 days (weaker mixing for
+     1–2 minutes per epoch); 128 days (`preload` not measured, memmap re-reads).
+9. **Batch preparation on several CPU threads; asynchronous preparation in training** (developer,
+   2026-12-13; decision 32). The data path uses one of 12 cores (full run below), so parallel batch
+   preparation is measured before the model needs it.
+   - **Phase 5, data only:** a benchmark with 1, 2, 4 and 8 threads on the A8 path (64 preloaded
+     days a chunk), `W` = 100, `B` = 1024, the training stride, inputs E0 and the six-aux input.
+     Threads share the preloaded chunk in memory (no copies); one thread prepares whole batches, and
+     batches are delivered in their order. Recorded: end-to-end throughput including chunk loads,
+     batch latency p50/p95/p99, the consumer's wait for the next batch (queue starvation: how often
+     and how long it finds no batch ready), CPU time (user and system) and the cores used, speed-up
+     and efficiency against 1 thread, and the memory footprint. Throughput, speed-up and efficiency
+     are the scaling signal; starvation is not, in this data-only measurement: the consumer takes
+     each batch at once, so it finds batches unready even when the threads scale perfectly (review
+     D, W1). Starvation becomes meaningful in phase 6, where the model step is the consumer.
+   - Benchmark values (developer, 2026-12-14): `hft bench-threads`, threads 1, 2, 4 and 8 plus an
+     inline reference in every repetition (batches computed in the calling thread, without the pool,
+     as before A9, so the pool's own cost shows); `queue_depth` 16 (above the largest thread count:
+     while the consumer holds one batch, `queue_depth` − 1 are in flight, and fewer than the threads
+     leaves some idle; about 256 MB of E0 batches); 2 chunks per setting
+     (one chunk switch inside the clock); 3 repetitions, each reading the chunks of epoch 0, 1 or 2.
+     Estimated 1–1.5 hours; the developer runs it. Threads come from the standard library's
+     `ThreadPoolExecutor`; at most `queue_depth` batches are submitted at once, because its own work
+     queue is unbounded. Config validation requires 1 among the thread counts (the reference of
+     speed-up and efficiency) and `queue_depth` above the largest one.
+   - **If the threads scale poorly**, `read()` is vectorised first: one gather per batch over the
+     chunk instead of one call per day, with byte-identical output, then measured again. The
+     developer judges "poorly" from the measurement. Multiprocessing comes up only if both fail, and
+     then as a new decision.
+   - **Phase 6, with the model:** the window timing (decision 20) runs with asynchronous batch
+     preparation, a bounded queue filled by the producer threads while the main thread runs the
+     model step, and also without overlap for comparison. Recorded next to end-to-end throughput:
+     batch latency p95/p99, queue starvation, and GPU idle time (the share of wall time in which the
+     device waits for the next batch; the phase-6 plan fixes how it is measured on MPS, which runs
+     asynchronously). A starvation at each chunk switch is expected (A8: no prefetch) and reported
+     on its own.
+   - **Phase 7:** the trainer uses the same producer; the run record stores the thread count, the
+     queue depth, and per epoch the starvation and the GPU idle time.
+   - **Precision and determinism:** every thread runs the same `read()`, float64 inside and float32
+     at the end, as now. A batch's content depends only on its position in the epoch, and batches
+     reach the model in that order, so the result is byte-identical for every thread count and queue
+     depth; a test asserts it (data on CPU; MPS is not fully deterministic, phase 7 risks).
+   - The thread count and the queue depth become config values that the developer sets from the
+     measurements.
+   - Excluded: free-threaded Python (the toolchain stays the standard Python 3.14 build, ADR 0004);
+     preprocessing on MPS (only the finished float32 batch is copied to the device); a torch
+     `DataLoader` with worker processes.
 
 ## B. Design (part of the approved plan)
 
@@ -142,7 +221,7 @@ at `W` = 100 and about 276 KB at `W` = 1500.
    the level block; per column with its floor for the auxiliary block) and casts to float32. A
    non-finite value in a valid window raises, and so does a requested row that is not a valid
    decision point (a caller that builds its own rows cannot read across a gap). Plain numpy, no torch `DataLoader` or worker
-   processes until a measurement calls for them.
+   processes until a measurement calls for them. Threads for batch preparation: A9.
 4. **Checks when a dataset is built.** The warm-up split is refused (statistics only); the test
    split needs `allow_test=True`; the label cache must name this feature cache in its
    `_stage.json`, have the horizon and threshold of the `labels` config, the same grid and, per
@@ -249,6 +328,62 @@ Readings (pilot only; one draw of days):
   batch then spans more days (warm reads above: 9.6 ms from 1 day, 18.4 ms from 452 days for E0),
   and the memmap page cache once a chunk approaches the free memory.
 
+## Chunked shuffle, full run (2026-12-13, run `20261213T161931Z-b26d32`)
+
+The A7 matrix at commit `328c0d3` (clean tree, not provisional). The developer stopped it after
+repetition 0 (30 settings, 6 of them skipped by the budget) and 3 settings of repetition 1; status
+`aborted`, 4,500 s. Each setting read 3 chunks (24, 48, 96, 192 or 384 train days) and started with
+0 % of its files resident. Memory pressure stayed normal (level 1) and no swap-out happened in any
+setting.
+
+Samples/s and the estimated epoch of the data path (minutes), repetition 0:
+
+| `C` (days) | E0 memmap | E0 preload | E0 prefetch | max memmap | max preload | max prefetch |
+|---|---|---|---|---|---|---|
+| 8 | 83,075 (7.8) | 110,822 (5.8) | 111,219 (5.8) | 42,292 (15.3) | 48,710 (13.2) | 48,742 (13.2) |
+| 16 | 80,318 (8.0) | 106,386 (6.1) | 108,044 (5.9) | 41,959 (15.4) | 48,296 (13.4) | 48,074 (13.4) |
+| 32 | 74,861 (8.6) | 103,705 (6.2) | 103,762 (6.2) | 40,197 (16.0) | 46,032 (14.0) | 46,312 (13.9) |
+| 64 | 68,382 (9.4) | 95,249 (6.8) | skipped (9.6 GB) | 36,242 (17.8) | 42,442 (15.2) | skipped (10.2 GB) |
+| 128 | 57,543 (11.2) | skipped (9.6 GB) | skipped (19.1 GB) | 30,792 (20.9) | skipped (10.2 GB) | skipped (20.5 GB) |
+
+Detail for selected settings (per chunk means; footprint = lifetime maximum physical footprint):
+
+| `C` | Input | Strategy | Batch p50 / p99 (ms) | Load / consume per chunk (s) | Footprint (GB) | Peak RSS (GB) | Process disk read (GB) |
+|---|---|---|---|---|---|---|---|
+| 8 | E0 | memmap | 8.9 / 116.6 | – / 8.3 | 3.82 | 6.38 | 1.78 |
+| 8 | E0 | preload | 9.0 / 9.7 | 0.16 / 6.0 | 4.29 | 5.24 | 1.80 |
+| 32 | E0 | preload | 9.6 / 10.4 | 0.64 / 25.8 | 6.41 | 7.20 | 7.20 |
+| 32 | E0 | prefetch | 9.6 / 12.8 | 0.69 / 26.2 | 8.80 | 9.50 | 7.20 |
+| 64 | E0 | memmap | 10.6 / 159.2 | – / 80.1 | 4.18 | 14.64 | 14.89 |
+| 64 | E0 | preload | 10.4 / 13.4 | 1.34 / 56.2 | 8.60 | 9.15 | 14.40 |
+| 64 | max | memmap | 23.7 / 167.8 | – / 151.2 | 4.69 | 15.34 | 16.15 |
+| 64 | max | preload | 23.6 / 28.2 | 1.55 / 127.6 | 8.50 | 9.02 | 15.42 |
+| 128 | E0 | memmap | 12.4 / 189.8 | – / 190.5 | 4.40 | 14.71 | 31.56 |
+| 128 | max | memmap | 27.3 / 201.5 | – / 356.0 | 4.37 | 14.94 | 34.88 |
+
+Repetition 1, `C` = 8, E0 (other days): preload 109,549, prefetch 109,540, memmap 78,428
+samples/s.
+
+Readings:
+- Every chunk size from 8 to 64 days brings the epoch of the data path from 5.3 hours (E0) and
+  7.6 hours (max) of the global shuffle down to 6–18 minutes.
+- `preload` beats memmap at every chunk size: by 28–39 % for E0 and 15–17 % for max. Memmap's p99
+  is 117–202 ms against 10–28 ms; at 128 days it reads 10–14 % more bytes than the days' files
+  (31.6 GB for 28.7 GB of E0 data), and its later chunks consume more slowly, because pages are
+  evicted from the page cache and read again.
+- `prefetch` hides the load completely after the first chunk (wait 0 s) but gains 0–1.6 % over
+  `preload`, since a load is 2–3 % of consuming a chunk (about 20 ms per day of E0, 3.7 GB/s).
+- Throughput falls with the chunk size because a batch spans more days (E0 `preload` p50 9.0 ms at
+  8 days, 10.4 ms at 64): 8 → 64 days costs 14 % (E0) and 13 % (max).
+- Footprint is a base of 3.8–4.7 GB (the index and the epoch's points) plus the held chunk data.
+  Memmap's peak RSS of up to 15.3 GB counts file pages of the page cache, which the system can drop
+  at any time; Activity Monitor shows them as cached files, not as used memory.
+- Repeatability: on the pilot's days (`C` = 8, repetition 0) `preload` is within 3 % and memmap
+  within 10 % of the pilot; on other days (repetition 1) within 1 % and 6 %. Sizes above 8 days
+  have one repetition only.
+- The data path is single-threaded numpy: the process used one of 12 cores (99 % in `ps` during
+  the run; CPU time is not recorded per setting).
+
 ## C. Validity review (2026-12-13)
 
 No look-ahead in any batch value, nothing critical; 5 warnings and 6 suggestions, handled as follows.
@@ -274,6 +409,31 @@ day index outside the split (a negative one used to wrap to the last day), a mis
 val statistics are loaded and checked but neither used nor recorded. After that: 387 fast tests,
 the smoke run and the 7 slow real-data tests pass.
 
+## D. Validity review of A8 and A9 (2026-12-14)
+
+The validity-reviewer read the uncommitted A8/A9 change, ran the fast and slow tests and three
+small experiments (starvation with a simulated workload, CPU time across threads, seed-stream
+collisions). No critical finding. Confirmed: each chunked epoch holds exactly the epoch's training
+points, each once, so decision 19 holds; the order is reproducible from (seed, epoch) and the new
+seed tags 4 and 5 collide with no existing stream; only train days and the warm-up statistics are
+read; batches do not depend on the thread count or the queue depth (no shared mutable state, the
+pool drains before a chunk is dropped); precision and the causal z-score are unchanged;
+`RUSAGE_SELF` counts every thread (4 threads measured 3.99 cores).
+
+| Finding | Resolution |
+|---|---|
+| W1 data-only starvation was described as "what the threads cannot keep up with"; an instant consumer finds batches unready even under perfect scaling (simulated: 1/2/4/8 threads, 100/89/70/55 % starved at 1×/2×/4×/7.6× throughput) | Described as no scaling signal (A9, module and metrics text); the log line shows batch p99 instead; tests pin the meaning: an instant consumer starves, a slow one finds the queue full |
+| S1 a loaded chunk was writable, though shared by the threads | Read-only, like the memmaps; test |
+| S2 a cache file replaced after the index was built would misalign silently | `load_chunk` compares each day's length and first `ts` with the memmap; test |
+| S3 "one chunk in memory at a time" was only a counter | Test with weak references: the previous chunk is released before the next load (inline and 4 threads) |
+| S4 `partitions_read` omitted the warm-up statistics read for the first train days | Recorded as `warmup` in all three benches |
+| S5 an aborted or failed run left a `metrics.json` that looked complete | `status`, `settings_expected`, `settings_done` in `metrics.json`, written in `finally`; test with a failing setting |
+| S6 speed-up needs 1 thread; with `queue_depth` = threads one thread idles while the consumer holds a batch | Config requires 1 in `threads` and `queue_depth` > the largest count; tests |
+| S7 `Batch.day` was a view of the epoch plan; a consumer that raises between batches keeps the pool and the chunk until garbage collection | `day` copied; the producer's docstring tells the consumer to close the generator (phase 7 trainer); test that the plan is not changed by a write |
+| S8 nothing tested the meaning of the wait statistics | Test: a chunk switch waits at least for the chunk's load |
+
+After the fixes: 478 fast and 9 slow tests, the smoke run and the smoke `hft bench-threads` pass.
+
 ## Consequences
 
 - `gpu_loaders.py` is moved to `src/hft/datasets/windows.py` and rewritten; nothing of its logic is
@@ -283,3 +443,8 @@ the smoke run and the 7 slow real-data tests pass.
 - The measurement (A6) runs after the rebuild; its results go into this ADR and inform decisions
   10 and 20 in phase 6.
 - The validity-reviewer reviews phase 5 before it is merged.
+- A8 changes the training order of `WindowDataset` (chunked shuffle with `preload`); it is
+  implemented after its own approved plan, with a test that every epoch still uses each training
+  point once per cycle of decision 19.
+- A9 adds a thread benchmark to phase 5, asynchronous batch preparation to the phase-6 timing and
+  the phase-7 trainer; neither changes a cache key.

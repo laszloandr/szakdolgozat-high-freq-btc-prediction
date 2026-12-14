@@ -12,7 +12,10 @@ This project follows the lightweight data science framework in `.claude/` (see `
 #1–#6, the last merged 2026-12-12); phase 5 (windows, sample reading, per-batch z-score) is built on
 `refactor/phase-5-windows` (ADR 0005): caches rebuilt under the new keys (byte-identical), the
 data path measured, the validity review passed; the chunked-shuffle measurement
-(`hft bench-chunks`, decision 31) has its pilot, the full matrix is pending.
+(`hft bench-chunks`, decision 31) is done, and training will read chunks of 64 preloaded days
+(decision 29 amended, ADR 0005 A8) on several threads (decision 32, A9); both are built and passed
+their validity review (ADR 0005 D); the thread measurement (`hft bench-threads`) is the developer's
+run.
 The root `*.py` and `*.ipynb` files are the original, defective pipeline. They are moved into
 `src/hft/` phase by phase (`docs/project/file-map.md`). Old metrics are invalid and are never used
 as targets or sanity checks.
@@ -25,7 +28,8 @@ as targets or sanity checks.
   backtest P&L net of fees, spread and latency against buy-and-hold
   (`docs/project/evaluation-protocol.md`).
 - **Machine limits:** one MacBook (Apple Silicon, 24 GB). Native PyTorch on MPS or CPU, no CUDA.
-  Process at most one day of data in memory at a time.
+  Process at most one day of the order book store in memory at a time; training holds one chunk
+  of 64 days of the feature cache (about 5 GB, ADR 0005 A8).
 
 ## Stages
 
@@ -72,6 +76,7 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 | List, show, compare runs | `uv run hft runs list --config …`, `… runs show <id> --config …`, `… runs diff <a> <b> --config …` |
 | Data-path throughput (minutes; a tracked run) | `uv run hft bench-data --config configs/bybit-spot-btcusdt.yaml` |
 | Chunked-shuffle measurement (hours with the full matrix; the user runs it) | `uv run hft bench-chunks --config configs/bybit-spot-btcusdt.yaml` |
+| Thread measurement of batch preparation (about 1–1.5 hours; the user runs it) | `uv run hft bench-threads --config configs/bybit-spot-btcusdt.yaml` |
 | Ingest the order book (hours; the user runs it) | `uv run hft ingest run --config configs/bybit-spot-btcusdt.yaml` |
 | Ingest one component | `uv run hft ingest download\|convert\|verify --config … --date D`, `… cleanup [--date D] [--dry-run]` |
 | Per-day ingest status | `uv run hft ingest report --config …` |
@@ -136,6 +141,8 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 - `docs/project/modelling-logic.md`: the whole target flow from order book to result, step by step
 - `docs/project/feature-storage.md`: what is persisted (store, feature cache) and the verified
   pipeline order
+- `docs/notes/phase-N.md`: the developer's per-phase summaries for Obsidian, in Hungarian (the one
+  exception to English repo files); they summarise the ADRs and runs and decide nothing
 
 ## Decisions that belong to the developer
 
@@ -174,7 +181,11 @@ Decided so far:
   rounded as recorded (ADR 0005 A1–A4);
 - on 2026-12-13: one `dataset` config section and a global shuffle (29); the data-path measurement
   `hft bench-data` with its settings (30); the chunked-shuffle measurement `hft bench-chunks` with
-  an 8 GB chunk-memory budget (31) (ADR 0005 A5–A7).
+  an 8 GB chunk-memory budget (31) (ADR 0005 A5–A7); from its full run, decision 29 amended:
+  a chunked shuffle of 64 days a chunk, preloaded into RAM, no prefetch (ADR 0005 A8); batch
+  preparation on 1/2/4/8 threads benchmarked in phase 5, asynchronous preparation in the phase-6
+  timing and the phase-7 trainer; vectorise `read()` first if threads scale poorly; no
+  free-threaded Python, no MPS preprocessing (32, ADR 0005 A9).
 
 Still open:
 - the window of the ablation, `W` = 100 or 1500 (5 min), from the phase-6 timing; multi-scale input
@@ -182,6 +193,8 @@ Still open:
 - margin, confidence level and block length of the ablation's retention rule (24): deferred; the
   plan for E0 must ask for them before any ablation run;
 - LSTM dropout, batch size;
+- the thread count and queue depth of batch preparation, from the phase-5 and phase-6
+  measurements (32);
 - latency, sizing and streak length (the fee is decided; 11, ADR 0003 D);
 - MLflow: deferred (decision 5); reopen when comparing more than about 20 runs with `runs diff`
   becomes slow (plan §2.3);

@@ -127,7 +127,9 @@ so.
    - `.npy` rather than Parquet: training reads random windows from about 450 days (about 37 GB),
      more than the 24 GB of memory. A memmap reads only the touched pages; Parquet would decompress
      whole row groups. Revisit only if the phase-6 throughput measurement shows the disk is the
-     bottleneck.
+     bottleneck. (2026-12-13: the phase-5 measurement found shuffled memmap reads disk-bound;
+     training now reads chunks of 64 days into RAM, ADR 0005 A8. `.npy` stays: a chunk loads at
+     about 3.7 GB/s.)
 10. **Naming (2026-12-08).** The sum of absolute per-message OFI is `absolute_ofi_sum`. Level columns
     follow the store's pattern `ask_{i}_price`.
 11. **`update_count` counts every message in the interval (2026-12-08)**, including the 22–23 % of

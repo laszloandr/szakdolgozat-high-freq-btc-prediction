@@ -88,7 +88,7 @@ Legend: unmarked = met by the design · **⚠** = met with a named shortfall · 
 ## 5. From the machine
 
 - M1. Stay inside a memory budget well below physical RAM. → lazy scans, per-day processing, memmap
-  tensors
+  tensors; training holds one chunk of at most 64 train days in RAM (about 5 GB, ADR 0005 A8)
 - M2. Use the GPU natively. → PyTorch on MPS, no containers
 - M3. Survive sleep and interruptions. → O5, O7
 - M4. Keep data out of the repo and out of cloud-synced folders. → data root outside the repo

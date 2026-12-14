@@ -91,7 +91,7 @@ A second stage, `feature_report`, writes `report.json` and `report.md`:
 
 | Hypothesis | Verified state | Why |
 |---|---|---|
-| daily Parquet | `.npy` memmaps | Training reads random windows from about 450 days (37 GB) with 24 GB of memory. A memmap reads only the touched pages; Parquet would decompress whole row groups. |
+| daily Parquet | `.npy` memmaps | Training reads random windows from about 450 days (37 GB) with 24 GB of memory. A memmap reads only the touched pages; Parquet would decompress whole row groups. Since ADR 0005 A8 training reads chunks of 64 days into RAM; a chunk loads at about 3.7 GB/s. |
 | `obi_l1`, `obi_l10`, `mid_return`, `mid_price` stored | **not stored**, computed when read | They follow exactly from the stored grid state. Storing them would duplicate the truth. |
 | `timestamp` | `ts` = the **grid point** time, not a message time | The age of the state is a separate column (`book_age_ms`). |
 | 50 columns | 47 | 4 columns can be derived; `net_ofi_deep` was added later (decision 26, ADR 0002 A19) |
@@ -440,10 +440,18 @@ day          row       decision point   window rows
 2026-06-01   216111    12:00:24.000     216012 … 216111     (training: offset 0)
 ```
 
+**Training order (ADR 0005 A8).** The points of an epoch are not shuffled over all train days at
+once: a random window touches a separate page of every column file, and with 37 GB of train days in
+24 GB of memory a global shuffle was disk-bound (5.3 hours per epoch of the data path, ADR 0005
+Measured). The train days are permuted from the run seed and the epoch and split into chunks of at
+most 64 days, as evenly as possible (452 days: 4 × 57 and 4 × 56). A chunk's days are read into RAM
+together, the epoch's points of those days are shuffled within the chunk, and then the next chunk
+replaces it. Each epoch still uses exactly the points its offset selects.
+
 **Stored: in memory only.** The index is rebuilt from the block ids and the labels each time a
 dataset is created; the epoch's points are selected from it by the offset.
 
-Code: `hft.datasets.windows.WindowDataset` (`eval_points`, `train_points`).
+Code: `hft.datasets.windows.WindowDataset` (`eval_points`, `train_points`, `train_chunks`).
 
 ### 2.8 From cache rows to model input [built, phase 5]
 
@@ -483,10 +491,14 @@ A batch stacks such rows into float32 arrays: 100 rows per sample, 40 level colu
 columns.
 
 **Stored: in memory only.** The inputs are computed for each batch and discarded after it. Nothing
-normalised is ever written to disk.
+normalised is ever written to disk. In training the cache rows come from the chunk loaded into RAM
+(about 5 GB for 64 days, read-only), in evaluation from the memmaps in time order. Training batches
+are prepared on a pool of threads that share the chunk and are handed out in order, so the result
+does not depend on the thread count (ADR 0005 A9).
 
 Code: `hft.datasets.windows.WindowDataset.read`, which calls `hft.features.represent` and
-`hft.features.normalize.zscore` and returns a `Batch` (level block, auxiliary block, `y`, `ts`).
+`hft.features.normalize.zscore` and returns a `Batch` (level block, auxiliary block, `y`, `ts`);
+`load_chunk` for the training chunk; `hft.datasets.producer.produce` for the threads.
 
 ### 2.9 Models and evaluation [planned, phases 6–8]
 
@@ -564,6 +576,9 @@ Where this differs from the hypothesis:
 | `volume` | `raw`, `log1p` | |
 | `aux` | any subset of `mid_return`, `obi_l1`, `obi_l10`, `net_ofi`, `absolute_ofi_sum`, `net_ofi_deep` | `()` = the original DeepLOB; `update_count` and `book_age_ms` are refused |
 
+The same section holds the settings shared by every experiment: `window` (100), `train_stride` (5),
+`train_chunk_days` (64, ADR 0005 A8) and the six σ floors.
+
 The level block always keeps the layout `[ask_p, ask_s, bid_p, bid_s]` × 10 levels (decision 8).
 Representations are never combined in one tensor.
 
@@ -596,9 +611,11 @@ Representations are never combined in one tensor.
      precision.
    - Leakage: none. Representations work within a row, `mid_return` uses the previous point of the
      same block, and the statistics come from D−5 … D−1.
-   - Overhead: elementwise work per batch, negligible next to DeepLOB. The one open risk is random
-     memmap reads from disk when the train days exceed memory; phase 5 measures the data-path
-     throughput before any optimisation, phase 6 the training time per run (ADR 0002 A20).
+   - Overhead: elementwise work per batch. The risk of random memmap reads from disk was real: a
+     global shuffle needed 5.3 hours per epoch of the data path. Training therefore reads chunks of
+     64 days preloaded into RAM: 6.8 minutes per epoch for E0, 15.2 for the largest input, on one
+     core (ADR 0005 A8). Whether threads shorten it is measured in phase 5 (A9), the training time
+     per run in phase 6 (ADR 0002 A20).
 7. **Original intention of decision 23.** Yes: one un-normalised cache, representations and z-score
    on demand, and small statistics files, with no per-experiment normalised datasets. It is simpler
    than first proposed: no stored mid or derived auxiliary columns, `.npy` instead of Parquet, and
@@ -612,6 +629,8 @@ Representations are never combined in one tensor.
   point in evaluation; built in phase 5.
 - **Decision 20:** `W` = 1500 is the candidate against `W` = 100; the phase-6 timing decides;
   multi-scale input and a coarser grid are dropped (ADR 0002 A20).
+- **Decision 32:** the thread count and queue depth of batch preparation, from the phase-5 thread
+  measurement and the phase-6 timing (ADR 0005 A9).
 - **Decision 11:** fee decided (0.1 % per side, 20 bps round trip, ADR 0003 A5); latency, sizing and
   streak length open.
 - **Decision 24:** margin, confidence level and block length, asked in the E0 plan.
