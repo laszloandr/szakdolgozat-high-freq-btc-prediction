@@ -23,19 +23,28 @@ too, for `mid_return`; the edge rule puts it in the same block (decision 22).
   `train_points(epoch)`), shuffled from (run seed, epoch, chunk). `load_chunk` reads a chunk's
   days into RAM and `read(..., data=chunk)` serves the batches from there.
 
-**Reading** (decision 23). `read` gathers each sample's rows from the day's memmaps, applies the
-configured price and volume representation and auxiliary columns with the same functions that
-computed the statistics (`hft.features.represent`), and z-scores them with that day's statistics
-from days D-k … D-1 (`hft.features.normalize`): per kind for the level block, per column with its
-σ floor for the auxiliary block. Computation is float64; the result is float32. Every sample keeps
-its decision time `ts[j]` (D14).
+**Reading** (decision 23). A grid row's model input depends only on the row, its day's statistics
+and, for `mid_return`, the row before it. It applies the configured price and volume
+representation and auxiliary columns with the same functions that computed the statistics
+(`hft.features.represent`), and z-scores them with that day's statistics from days D-k … D-1
+(`hft.features.normalize`): per kind for the level block, per column with its σ floor for the
+auxiliary block. Computation is float64; the result is float32. Every sample keeps its decision
+time `ts[j]` (D14). Two paths give bitwise the same samples:
+- `read(day_idx, rows)`: from the memmaps, every sample's window computed on its own (the
+  reference, and the path of the data-path measurement);
+- `read(..., data=load_chunk(days))`: `load_chunk` computes every row of the chunk's days once
+  (ADR 0005 A10), so a batch only gathers its windows. At W = 1500 and train stride 5 a row lies
+  in about 300 windows of an epoch, so this does the arithmetic once instead of 300 times. A
+  non-finite value inside a valid window fails the load; rows outside every valid window (holes,
+  unlabelled ends) are never served.
 
 The test split is read only with `allow_test=True`, which only `hft eval --final` passes (D4).
 """
 
 import json
 from collections.abc import Iterator
-from dataclasses import dataclass
+from concurrent.futures import Executor
+from dataclasses import dataclass, fields
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -66,7 +75,24 @@ class Batch:
 
 
 Points = tuple[np.ndarray, np.ndarray]  # (day index int32, row int64)
-ChunkData = dict[int, dict[str, np.ndarray]]  # day index -> its columns in RAM
+
+
+@dataclass(frozen=True)
+class ChunkData:
+    """A chunk's days in RAM, every row normalised once (ADR 0005 A8, A10). Read-only: the
+    reading threads share it. Day `days[i]` holds rows `start[i] … start[i + 1] - 1`."""
+
+    days: np.ndarray  # int64, sorted day indices into WindowDataset.days
+    start: np.ndarray  # int64 [len(days) + 1]
+    level: np.ndarray  # float32 [rows, 4 * depth]
+    aux: np.ndarray  # float32 [rows, K]
+    y: np.ndarray  # the label cache's dtype [rows]
+    ts: np.ndarray  # int64 [rows]
+    valid: np.ndarray  # bool [rows]: the row is a valid decision point (D3)
+
+    @property
+    def nbytes(self) -> int:
+        return sum(getattr(self, f.name).nbytes for f in fields(self))
 
 
 @dataclass(frozen=True)
@@ -207,6 +233,10 @@ class WindowDataset:
                 sigma = stats[key].std
                 if not np.isfinite(sigma) or sigma == 0:
                     raise ZeroSigmaError(f"{day}: {key} σ is {sigma} over the previous {k} days")
+            for c in self.spec.aux:  # floored when read, but never undefined
+                sigma = stats[f"aux:{c}"].std
+                if not np.isfinite(sigma):
+                    raise DatasetError(f"{day}: aux:{c} σ is {sigma} over the previous {k} days")
             out.append(stats)
         return out
 
@@ -285,21 +315,83 @@ class WindowDataset:
             out.append(TrainChunk(days=members, day_idx=d[order], rows=r[order]))
         return out
 
-    def load_chunk(self, members: np.ndarray) -> ChunkData:
-        """The given days' columns read into RAM, past the page cache (ADR 0005 A8)."""
-        ks = np.asarray(members).tolist()
-        if any(k < 0 or k >= len(self.days) for k in ks):
+    def load_chunk(self, members: np.ndarray, *, pool: Executor | None = None) -> ChunkData:
+        """The given days read into RAM past the page cache (ADR 0005 A8), every row normalised
+        once (A10); the days on `pool` when given, each writing its own rows."""
+        ks = np.unique(np.asarray(members, np.int64))
+        if len(ks) and (ks[0] < 0 or ks[-1] >= len(self.days)):
             raise DatasetError(f"a day index lies outside 0 … {len(self.days) - 1}")
-        out: ChunkData = {}
-        for k in ks:
+        memmaps = [self._day(k) for k in ks.tolist()]  # the files the index was built from
+        start = np.zeros(len(ks) + 1, np.int64)
+        start[1:] = np.cumsum([len(m["ts"]) for m in memmaps])
+        n = int(start[-1])
+        y_dtype = memmaps[0]["y"].dtype if memmaps else np.dtype(np.int8)
+        out = ChunkData(
+            days=ks,
+            start=start,
+            level=np.empty((n, 4 * self.depth), np.float32),
+            aux=np.empty((n, len(self.spec.aux)), np.float32),
+            y=np.empty(n, y_dtype),
+            ts=np.empty(n, np.int64),
+            valid=np.zeros(n, bool),
+        )
+
+        def one(i: int) -> None:
+            k, lo, hi = int(ks[i]), int(start[i]), int(start[i + 1])
             cols = {c: read_npy(p) for c, p in self.files(k).items()}
-            ts = self._day(k)["ts"]  # the memmap the index was built from
-            if len(cols["ts"]) != len(ts) or (len(ts) and cols["ts"][0] != ts[0]):
+            ts = memmaps[i]["ts"]
+            if any(len(a) != hi - lo for a in cols.values()) or (
+                hi > lo and cols["ts"][0] != ts[0]
+            ):
                 raise DatasetError(f"{self.days[k]}: the cache files changed since the index")
-            for a in cols.values():
-                a.flags.writeable = False  # shared by the reading threads, like the memmaps
-            out[k] = cols
+            valid = self._rows[k]
+            if (cols["y"][valid] == -1).any() or (cols["block"][valid] < 0).any():
+                raise DatasetError(f"{self.days[k]}: the cache files changed since the index")
+            level, aux = out.level[lo:hi], out.aux[lo:hi]
+            self._normalise_day(k, cols, level, aux)
+            out.y[lo:hi] = cols["y"]
+            out.ts[lo:hi] = cols["ts"]
+            out.valid[lo + valid] = True
+            self._check_finite(k, level, aux)
+
+        if pool is None:
+            for i in range(len(ks)):
+                one(i)
+        else:
+            for _ in pool.map(one, range(len(ks))):  # raises the first failure
+                pass
+        for f in fields(out):
+            getattr(out, f.name).flags.writeable = False
         return out
+
+    def _normalise_day(
+        self, k: int, cols: dict[str, np.ndarray], level: np.ndarray, aux: np.ndarray
+    ) -> None:
+        """Every row of day `k`, as `_read_day` computes it for a window, into `level`, `aux`."""
+        stats, spec = self._stats[k], self.spec
+        price, size = stats[f"price:{spec.price}"], stats[f"size:{spec.volume}"]
+        # rows in holes may be undefined (0 / 0); no valid window covers them (_check_finite)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            raw = level_block(cols["price"], cols["size"], self.scale, spec.price, spec.volume)
+            for c, m in ((slice(0, None, 4), price), (slice(2, None, 4), price)):
+                level[:, c] = zscore(raw[:, c], m, level=True)[0]
+            for c, m in ((slice(1, None, 4), size), (slice(3, None, 4), size)):
+                level[:, c] = zscore(raw[:, c], m, level=True)[0]
+            del raw
+            for i, c in enumerate(spec.aux):
+                x = aux_column(cols, c)
+                aux[:, i] = zscore(x, stats[f"aux:{c}"], level=False, floor=spec.sigma_floor[c])[0]
+
+    def _check_finite(self, k: int, level: np.ndarray, aux: np.ndarray) -> None:
+        """No valid window of day `k` may hold a non-finite value (rows `j-W+1 … j`)."""
+        bad = ~(np.isfinite(level).all(axis=1) & np.isfinite(aux).all(axis=1))
+        if not bad.any():
+            return
+        seen = np.zeros(len(bad) + 1, np.int64)
+        np.cumsum(bad, out=seen[1:])
+        j = self._rows[k]
+        if (seen[j + 1] - seen[j + 1 - self.window] > 0).any():
+            raise DatasetError(f"{self.days[k]}: a non-finite input value in a valid window")
 
     def _concat(self, keep: list[np.ndarray]) -> Points:
         d = [np.full(int(m.sum()), k, np.int32) for k, m in enumerate(keep)]
@@ -312,28 +404,49 @@ class WindowDataset:
 
     def read(self, day_idx: np.ndarray, rows: np.ndarray, data: ChunkData | None = None) -> Batch:
         """The samples at the given points, in the given order; from `data` (a loaded chunk) when
-        given, else from the memmaps. Reads no state that changes, so threads may share it."""
+        given, else from the memmaps, bitwise the same. Reads no state that changes, so threads
+        may share it."""
         day_idx = np.asarray(day_idx, np.int32)
         rows = np.asarray(rows, np.int64)
         if len(day_idx) != len(rows):
             raise DatasetError("day and row arrays differ in length")
         if len(day_idx) and (day_idx.min() < 0 or day_idx.max() >= len(self.days)):
             raise DatasetError(f"a day index lies outside 0 … {len(self.days) - 1}")
+        if data is not None:
+            return self._gather(day_idx, rows, data)
         b, w, k_aux = len(rows), self.window, len(self.spec.aux)
         level = np.empty((b, w, 4 * self.depth), np.float32)
         aux = np.empty((b, w, k_aux), np.float32)
         y = np.empty(b, np.int64)
         ts = np.empty(b, np.int64)
         for k in np.unique(day_idx).tolist():
-            if data is None:
-                arrays = self._day(k)
-            elif k in data:
-                arrays = data[k]
-            else:
-                raise DatasetError(f"{self.days[k]} is not in the loaded chunk")
             sel = np.flatnonzero(day_idx == k)
-            level[sel], aux[sel], y[sel], ts[sel] = self._read_day(k, rows[sel], arrays)
+            level[sel], aux[sel], y[sel], ts[sel] = self._read_day(k, rows[sel], self._day(k))
         return Batch(level=level, aux=aux, y=y, ts=ts, day=day_idx.copy())  # not a view
+
+    def _gather(self, day_idx: np.ndarray, rows: np.ndarray, data: ChunkData) -> Batch:
+        """The samples' windows from a loaded chunk's normalised rows (ADR 0005 A10)."""
+        pos = np.searchsorted(data.days, day_idx)
+        inside = pos < len(data.days)
+        inside[inside] = data.days[pos[inside]] == day_idx[inside]
+        if not inside.all():
+            raise DatasetError(f"{self.days[day_idx[~inside][0]]} is not in the loaded chunk")
+        lo, hi = data.start[pos], data.start[pos + 1]
+        g = lo + rows
+        ok = (rows >= 0) & (g < hi)
+        ok[ok] = data.valid[g[ok]]
+        if not ok.all():
+            raise DatasetError(
+                f"{self.days[day_idx[~ok][0]]}: a requested row is not a valid decision point (D3)"
+            )
+        window = g[:, None] + np.arange(1 - self.window, 1)
+        return Batch(
+            level=data.level[window],
+            aux=data.aux[window],
+            y=data.y[g].astype(np.int64),
+            ts=data.ts[g],
+            day=day_idx.copy(),  # not a view
+        )
 
     def batches(self, points: Points, batch_size: int) -> Iterator[Batch]:
         """Consecutive batches of the given points, in their order."""

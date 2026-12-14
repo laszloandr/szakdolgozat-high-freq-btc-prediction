@@ -5,6 +5,7 @@ import hashlib
 import threading
 import time
 import weakref
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
@@ -122,9 +123,9 @@ class _Slow:
     def __init__(self, load_s: float, read_s: float):
         self.load_s, self.read_s = load_s, read_s
 
-    def load_chunk(self, members):
+    def load_chunk(self, members, pool=None):
         time.sleep(self.load_s)
-        return {int(k): {} for k in members}
+        return object()
 
     def read(self, day_idx, rows, data=None):
         time.sleep(self.read_s)
@@ -189,11 +190,11 @@ def test_the_previous_chunk_is_released_before_the_next_one_is_loaded(ds):
     # A8: one chunk (about 5 GB on real data) in memory at a time
     refs, original = [], ds.load_chunk
 
-    def spy(members):
+    def spy(members, pool=None):
         gc.collect()
         assert all(r() is None for r in refs), "the previous chunk is still referenced"
-        data = original(members)
-        refs.append(weakref.ref(next(iter(data.values()))["price"]))
+        data = original(members, pool=pool)
+        refs.append(weakref.ref(data.level))
         return data
 
     ds.load_chunk = spy
@@ -202,3 +203,20 @@ def test_the_previous_chunk_is_released_before_the_next_one_is_loaded(ds):
         for _ in produce(ds, ds.train_chunks(0), BATCH, threads=threads, queue_depth=8):
             pass
         assert len(refs) == 2
+
+
+def test_the_chunk_is_normalised_on_the_producer_threads(ds):
+    # ADR 0005 A10: the load normalises the chunk's days on the same threads, inline without any
+    seen, original = [], ds.load_chunk
+
+    def spy(members, pool=None):
+        seen.append(pool)
+        return original(members, pool=pool)
+
+    ds.load_chunk = spy
+    for _ in produce(ds, ds.train_chunks(0)[:1], BATCH, threads=0, queue_depth=1):
+        pass
+    for _ in produce(ds, ds.train_chunks(0)[:1], BATCH, threads=3, queue_depth=4):
+        pass
+    assert seen[0] is None
+    assert isinstance(seen[1], ThreadPoolExecutor)

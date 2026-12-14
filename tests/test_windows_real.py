@@ -94,3 +94,20 @@ def test_a_real_batch_from_a_loaded_chunk_equals_the_memmap_batch(ds):
     a, b = ds.read(d, r, data=ds.load_chunk(small)), ds.read(d, r)
     for name in ("level", "aux", "y", "ts", "day"):
         assert getattr(a, name).tobytes() == getattr(b, name).tobytes(), name
+
+
+def test_a_real_five_minute_batch_from_a_loaded_chunk_equals_the_memmap_batch(ds):
+    # ADR 0005 A10 at the candidate window W = 1500 (decision 20): bitwise the reference
+    spec = DatasetConfig.model_validate(ds.spec.model_dump() | {"window": 1500})
+    cfg = load_config(REPO / "configs" / "bybit-spot-btcusdt.yaml")
+    long = WindowDataset(
+        cfg, Split.TRAIN, feature_dir=ds.feature_dir, label_dir=ds.label_dir, spec=spec
+    )
+    chunk = long.train_chunks(0)[0]
+    small = chunk.days[:3]
+    keep = np.isin(chunk.day_idx, small)
+    d, r = chunk.day_idx[keep][:256], chunk.rows[keep][:256]
+    a, b = long.read(d, r, data=long.load_chunk(small)), long.read(d, r)
+    assert a.level.shape == (256, 1500, 40)
+    for name in ("level", "aux", "y", "ts", "day"):
+        assert getattr(a, name).tobytes() == getattr(b, name).tobytes(), name

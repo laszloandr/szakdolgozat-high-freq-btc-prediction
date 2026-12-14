@@ -1,7 +1,8 @@
 """Training batches prepared on several threads, delivered in order (ADR 0005 A9, decision 32).
 
 `produce` walks the chunks of a training epoch (ADR 0005 A8). For each chunk it reads the chunk's
-days into RAM, then prepares the chunk's batches with `WindowDataset.read`:
+days into RAM and normalises their rows (A10; on the pool's threads, one day each, when there is a
+pool), then prepares the chunk's batches with `WindowDataset.read`, which gathers their windows:
 - `threads = 0`: in the calling thread, one after the other (the inline reference);
 - `threads ≥ 1`: on a `ThreadPoolExecutor` whose threads share the loaded chunk. At most
   `queue_depth` batches are submitted and not yet handed out, because the executor's own queue is
@@ -79,7 +80,7 @@ def produce(
         asked = time.perf_counter()  # when the consumer asked for the next batch
         for chunk in chunks:
             started = time.perf_counter()
-            data = ds.load_chunk(chunk.days)
+            data = ds.load_chunk(chunk.days, pool=pool)
             stats.load_s.append(time.perf_counter() - started)
             held += 1
             stats.chunks_held_max = max(stats.chunks_held_max, held)
