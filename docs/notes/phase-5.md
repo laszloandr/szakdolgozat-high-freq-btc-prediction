@@ -18,7 +18,8 @@ updated: 2026-12-14
 >   - a soronkénti normalizálás chunk-betöltéskor (A10): bitre ugyanazok a minták, kb. 12× gyorsabb;
 >   - három validity review (2026-12-13: C, 2026-12-14: D és E).
 > - **Hátravan:** a `hft bench-threads` újrafuttatása az A10 után (te indítod), a szálszám és a sor mélysége, majd a phase-5 PR.
-> - **Későbbi méréstől függ:** a `W` (phase 6; a mérések fő esete `W` = 1500), a batch size (phase 6).
+> - **Eldöntve 2026-12-14:** `W` = 1500 (5 perc) az ablációra (decision 20, ADR 0002 A20); a valós config is 1500.
+> - **Későbbi méréstől függ:** a batch size (phase 6).
 
 ---
 
@@ -621,7 +622,6 @@ A reviewer tévedésből lefuttatta a valós adatos slow teszteket is (csak olva
 | Kérdés | Honnan dől el |
 |---|---|
 | szálszám, sor mélysége (32) | az A10 utáni `hft bench-threads` és a phase-6 időmérés |
-| `W` = 100 vagy 1500 | phase-6 időmérés (decision 20); a mérések fő esete 1500 |
 | batch size | phase 6 (decision 10) |
 | C = 32 tartalék | ha a modell mellett szűk a memória |
 | a 64 napos keverés hatása a tanulásra | phase-6/7 tanítási görbék |
@@ -629,7 +629,7 @@ A reviewer tévedésből lefuttatta a valós adatos slow teszteket is (csak olva
 | D20 (label-kiválasztás look-ahead) | phase 8, backtest |
 
 **A phase 5 zárása:**
-1. Commit, utána a `hft bench-threads` újrafuttatása (te indítod).
+1. A `hft bench-threads` újrafuttatása `W` = 1500-zal (te indítod; a commit megvan).
 2. Az eredmény az ADR 0005-be kerül, és döntesz a szálszámról és a sor mélységéről.
 3. PR; a merge a tiéd.
 
