@@ -14,9 +14,11 @@ updated: 2026-12-14
 >   - a két adatút-benchmark (`bench-data`, `bench-chunks`);
 >   - a chunkolt preload a tanításhoz (ADR 0005 A8);
 >   - a többszálas batch-előállítás és a mérése, `hft bench-threads` (A9);
->   - mindkét validity review (2026-12-13: C, 2026-12-14: D).
-> - **Hátravan:** a `hft bench-threads` futtatása (te indítod, kb. 1–1,5 óra), az eredmény beírása az ADR 0005-be, majd a phase-5 PR.
-> - **Későbbi méréstől függ:** a szálszám és a sor mélysége (phase 5 és 6), a `W` (phase 6), a batch size (phase 6), a `read()` vektorizálása (csak ha a szálak rosszul skálázódnak).
+>   - a szálas mérés (`20261214T163504Z-576a6f`): rossz skálázódás, a GIL a korlát;
+>   - a soronkénti normalizálás chunk-betöltéskor (A10): bitre ugyanazok a minták, kb. 12× gyorsabb;
+>   - három validity review (2026-12-13: C, 2026-12-14: D és E).
+> - **Hátravan:** a `hft bench-threads` újrafuttatása az A10 után (te indítod), a szálszám és a sor mélysége, majd a phase-5 PR.
+> - **Későbbi méréstől függ:** a `W` (phase 6; a mérések fő esete `W` = 1500), a batch size (phase 6).
 
 ---
 
@@ -561,39 +563,88 @@ Kritikus hiba nincs. A reviewer megerősítette:
 | S7 a `Batch.day` az epoch-terv nézete volt | másolat; a producer dokumentálja, hogy a hívó zárja le |
 | S8 a várakozási statisztika jelentése nem volt tesztelve | teszt: a chunkváltás legalább a betöltésig vár |
 
-## 16. Nyitott pontok
+## 16. A szálas mérés eredménye (run `20261214T163504Z-576a6f`)
+
+30 beállítás, mind sikeres; ismétlésen belül minden beállítás ugyanazokat a mintákat olvasta, ugyanabban a sorrendben.
+
+| Bemenet | inline | 1 szál | 2 szál | 4 szál | 8 szál |
+|---|---|---|---|---|---|
+| E0 (minta/s) | 95–97 k | 94–98 k | 141–145 k | 138–140 k | 92–93 k |
+| max (minta/s) | 43 k | 43–44 k | 64–65 k | 59–61 k | 37–38 k |
+
+- A pool ingyen van; 2 szál ~1,5×, efölött semmi, 8 szálon lassabb, és nő a p99.
+- A rep 1 és 2 más napokon 3 %-on belül egyezik.
+- **Miért?** Külön processzek ugyanarra a munkára 1,93× és 3,68× (2 és 4), a szálak 1,4× és 1,06×: a GIL a korlát, nem a memória-sávszélesség.
+- **De a feltételezett ok nem stimmelt:** egy 57 napos batch csak 20–25 %-kal lassabb egy 1 naposnál `W` = 100-on, `W` = 1500-on egyáltalán nem. A napok mentén vektorizálás tehát alig hozna valamit.
+- `W` = 1500-on a szálak skálázódnak (4 szálon 3,4×), ott maga a számítás drága: max bemenettel 3,8 k minta/s szálanként, ~2,8 óra egy epoch adatútja egy szálon.
+
+## 17. Döntés: soronként egyszer normalizálni (ADR 0005 A10)
+
+> [!tip] A lényeg
+> Egy sor modellbemenete csak a sortól, a napja statisztikájától és (a `mid_return`-nél) az előző sortól függ. Stride 5 mellett viszont egy sor ~W/5 = 300 ablakban szerepel egy epochban, val-ban 1500-ban. Eddig minden ablak újraszámolta.
+
+- A `load_chunk` a chunk minden sorát **egyszer** kiszámolja (ugyanazok a függvények, float64, a végén float32), a producer szálain, naponként.
+- A batch már csak kimásolja az ablakait, egy fancy indexszel.
+- A memmapes `read()` változatlan, ez a referencia.
+- **Bitre azonos:** 12 golden digest a valós cache-en (E0 és max, `W` 100 és 1500, chunk, memmap és val), előtte és utána, mind egyezik; tesztek minden reprezentációra, `W` = 1500-ra, szélső esetekre.
+- **Ellenőrzések:** nem véges érték egy valid ablakban → hiba betöltéskor, a nap nevével; nem véges aux σ → hiba már a dataset építésekor.
+
+**Mérés (ad hoc, max bemenet, egy 57 napos chunk):**
+
+| `W` | szálak | minta/s | betöltés | csúcs a 2,5 GB-os alap fölött |
+|---|---|---|---|---|
+| 100 | inline | 546 k (előtte 43 k) | 6,0 s | 5,1 GB |
+| 100 | 4 | 1,10 M | 1,8 s | 6,2 GB |
+| 1500 | inline | 45 k (előtte ~3,8 k) | 5,3 s | 5,6 GB |
+| 1500 | 4 | 125 k (előtte 12,9 k) | 2,4 s | 8,4 GB |
+| 1500 | 8 | 68 k | 2,3 s | 10,9 GB |
+
+- Egy `W` = 1500-as epoch (38,5 M minta) adatútja: ~15 perc inline, ~5,5 perc 4 szálon (előtte 2,8 óra és 50 perc).
+- **Memória:** a chunk ~4,8 GB, betöltéskor szálanként +~0,5 GB float64 átmeneti tömb, plusz a batchek (W = 1500-on 283 MB/batch). A sor mélysége az azonnal fogyasztó mérésben keveset számít, modell mellett (phase 6) többet.
+
+## 18. Validity review az A10-re (2026-12-14, ADR 0005 E)
+
+**PASS**, kritikus hiba nincs. A reviewer saját stresszteszttel nézte (W 100 és 1500, minden reprezentáció, 4 szálon fordított napsorrendben): 0 eltérés; a véges-ellenőrzés 1200 próbán pontosan a régivel egyezett.
+
+| Találat | Javítás |
+|---|---|
+| W1 a nap végén túli és a negatív sor tesztje nem a szomszéd nap valid pontjára esett | új teszt pont ilyen sorokkal; egy védelem nélküli mutánson elbukik |
+| S1 a nem véges érték csak döntési ponton volt tesztelve | ablak belsejében és az ablak előtti sorban (mid_return) is, plusz egy ablakon kívüli NaN, ami nem hiba |
+| S2 a szálas betöltés hibaága nem volt tesztelve | inline és 3 szálon is; ismétlődő/rendezetlen napok |
+| S3 azonos hosszal lecserélt `y`/`block` fájl | `load_chunk` ellenőrzi, hogy minden indexelt pont címkézett és használható |
+| S4 a `per_chunk_load_s` jelentése változott | az ADR rögzíti; az újramérés előtt commit |
+
+A reviewer tévedésből lefuttatta a valós adatos slow teszteket is (csak olvasás, ~17 s, mind zöld).
+
+## 19. Nyitott pontok
 
 | Kérdés | Honnan dől el |
 |---|---|
-| szálszám, sor mélysége (32) | a `hft bench-threads` eredménye és a phase-6 időmérés |
-| `W` = 100 vagy 1500 | phase-6 időmérés (decision 20) |
+| szálszám, sor mélysége (32) | az A10 utáni `hft bench-threads` és a phase-6 időmérés |
+| `W` = 100 vagy 1500 | phase-6 időmérés (decision 20); a mérések fő esete 1500 |
 | batch size | phase 6 (decision 10) |
-| `read()` vektorizálás | csak ha a szálak rosszul skálázódnak |
 | C = 32 tartalék | ha a modell mellett szűk a memória |
 | a 64 napos keverés hatása a tanulásra | phase-6/7 tanítási görbék |
+| val/test chunkokban, időrendben | phase 7 (A10 terve) |
 | D20 (label-kiválasztás look-ahead) | phase 8, backtest |
 
 **A phase 5 zárása:**
-1. `hft bench-threads` (te indítod):
-   ```
-   uv run hft bench-threads --config configs/bybit-spot-btcusdt.yaml
-   caffeinate -i -w $(pgrep -of "hft bench-threads")
-   ```
-2. Az eredmény az ADR 0005-be kerül, és döntesz a szálszámról (vagy a vektorizálásról).
+1. Commit, utána a `hft bench-threads` újrafuttatása (te indítod).
+2. Az eredmény az ADR 0005-be kerül, és döntesz a szálszámról és a sor mélységéről.
 3. PR; a merge a tiéd.
 
 ---
 
-## 17. Hivatkozások
+## 20. Hivatkozások
 
 | Mi | Hol |
 |---|---|
-| Döntések, mérések, review-k | `docs/project/adr/0005-windowed-dataset-and-sample-reading.md` (A1–A9, Measured, C, D) |
+| Döntések, mérések, review-k | `docs/project/adr/0005-windowed-dataset-and-sample-reading.md` (A1–A10, Measured, Thread measurement, A10 measurements, C, D, E) |
 | Döntéslista | `docs/project/implementation-plan.md` §6: 19, 20, 28–32 |
 | Kód | `src/hft/datasets/windows.py`, `producer.py`, `npy.py`, `bench*.py`, `chunk_bench*.py`, `thread_bench*.py`, `probes.py`; `src/hft/sections/` |
-| Runok | rebuild `20261213T121138Z-492587` · bench-data `20261213T122541Z-a7bf66` · chunk pilot `20261213T153456Z-e0dee1` · chunk full `20261213T161931Z-b26d32` |
+| Runok | rebuild `20261213T121138Z-492587` · bench-data `20261213T122541Z-a7bf66` · chunk pilot `20261213T153456Z-e0dee1` · chunk full `20261213T161931Z-b26d32` · threads `20261214T163504Z-576a6f` |
 | Commitok | a `refactor/phase-5-windows` ágon: `61df613` (phase 5 alap + bench-data), `328c0d3` (bench-chunks), utánuk az A8/A9 commitjai |
-| Tesztek | 478 gyors és 9 lassú, valós adatos teszt; mind átmegy |
+| Tesztek | 510 gyors és 10 lassú, valós adatos teszt; mind átmegy |
 
 ### Fogalmak
 
@@ -604,3 +655,5 @@ Kritikus hiba nincs. A reviewer megerősítette:
 - **Starvation:** a fogyasztó (a modell) kérne batchet, de a sorban nincs kész. Csak akkor beszédes, ha a fogyasztónak saját munkája van (phase 6).
 - **Inline referencia:** a batch a hívó szálon készül, pool nélkül; ehhez képest látszik a pool költsége.
 - **GPU üresjárat:** az az idő, amikor az MPS a következő batchre vár.
+- **Golden digest:** a batchek bájtjainak SHA-256 lenyomata; ha a változtatás előtt és után egyezik, a kimenet bitre azonos.
+- **GIL:** a Python globális zárja; egyszerre csak egy szál futtat Python-kódot, a numpy nagy műveletei közben elengedik.
