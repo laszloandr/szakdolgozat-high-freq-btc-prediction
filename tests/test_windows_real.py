@@ -97,7 +97,7 @@ def test_a_real_batch_from_a_loaded_chunk_equals_the_memmap_batch(ds):
 
 
 def test_a_real_five_minute_batch_from_a_loaded_chunk_equals_the_memmap_batch(ds):
-    # ADR 0005 A10 at the candidate window W = 1500 (decision 20): bitwise the reference
+    # ADR 0005 A10 at the decided window W = 1500 (decision 20): bitwise the reference
     spec = DatasetConfig.model_validate(ds.spec.model_dump() | {"window": 1500})
     cfg = load_config(REPO / "configs" / "bybit-spot-btcusdt.yaml")
     long = WindowDataset(

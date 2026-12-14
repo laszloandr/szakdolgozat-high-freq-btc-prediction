@@ -272,8 +272,8 @@ def test_a_non_finite_input_in_a_valid_window_fails_when_the_chunk_is_loaded(
     ds, k, day = poisoned(tmp_path, column, row, value, aux)
     with pytest.raises(DatasetError, match=f"{day}.*non-finite"):
         load(ds, [k], threads)
-    with pytest.raises(DatasetError, match=f"{day}.*non-finite"), np.errstate(divide="ignore"):
-        ds.read(np.array([k]), np.array([probe]))  # the reference agrees
+    with pytest.raises(DatasetError, match=f"{day}.*non-finite"):  # the reference agrees
+        ds.read(np.array([k]), np.array([probe]))
 
 
 def test_an_undefined_value_outside_every_valid_window_is_not_an_error(tmp_path):
@@ -350,3 +350,37 @@ def test_a_label_or_block_file_replaced_with_the_same_length_is_refused(tmp_path
     os.replace(tmp, path)  # a new file; the dataset's memmap keeps the old one
     with pytest.raises(DatasetError, match="changed"):
         ds.load_chunk(np.array([1]))
+
+
+def test_the_rows_of_a_chunk_do_not_depend_on_the_window(tmp_path):
+    # separation of concerns (ADR 0005 A10, F): the row-level arrays come from the representation
+    # and the normalisation only; the window is the sampler's, and only `valid` follows it
+    fdir, ldir = wf.write_caches(tmp_path, holes_and_segments)
+    loaded = []
+    for window in (20, 50, 150):  # every one has valid points in this layout
+        cfg = wf.config(tmp_path, window=window, price="bps", volume="log1p", aux=MODEL_AUX)
+        ds = WindowDataset(cfg, Split.TRAIN, feature_dir=fdir, label_dir=ldir)
+        assert len(ds) > 0
+        loaded.append(ds.load_chunk(np.array([0, 2])))
+    first = loaded[0]
+    for other in loaded[1:]:
+        for name in ("days", "start", "level", "aux", "y", "ts"):
+            a, b = getattr(first, name), getattr(other, name)
+            assert a.dtype == b.dtype and a.tobytes() == b.tobytes(), name
+        assert not np.array_equal(first.valid, other.valid)  # the sampler's, W-dependent
+
+
+def test_a_day_s_rows_do_not_depend_on_the_other_days_of_the_chunk_or_the_threads(tmp_path):
+    # a day's rows are its own: no mid_return or anything else across a day boundary of the
+    # concatenated arrays, and the same with any chunk composition and on threads
+    ds = dataset(tmp_path, chunk_days=4, price="bps", volume="log1p", aux=MODEL_AUX)
+
+    def rows_of(data, k):
+        i = data.days.tolist().index(k)
+        lo, hi = data.start[i], data.start[i + 1]
+        return [getattr(data, n)[lo:hi].tobytes() for n in ("level", "aux", "y", "ts", "valid")]
+
+    alone = rows_of(ds.load_chunk(np.array([2])), 2)
+    assert rows_of(ds.load_chunk(np.array([0, 2])), 2) == alone
+    with ThreadPoolExecutor(3) as pool:
+        assert rows_of(ds.load_chunk(np.array([1, 2, 3]), pool=pool), 2) == alone

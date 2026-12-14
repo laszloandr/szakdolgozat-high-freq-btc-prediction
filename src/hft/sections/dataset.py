@@ -1,6 +1,8 @@
 """The `dataset` section: how samples are read (phase 5; ADR 0002 B10, ADR 0003 A3, ADR 0005).
 
-- `window`: `W`, grid steps of input history (decision 7: 100; decision 20 open: 100 or 1500).
+- `window`: `W`, grid steps of input history (decision 20, 2026-12-14: 1500 in the real config). A
+  modelling choice, not an architectural one: the caches and the row normalisation do not depend
+  on it.
 - `train_stride`: decision points used per training epoch (decision 7 and 19).
 - `train_chunk_days`: the largest chunk of train days read into RAM together and shuffled within
   (decision 29 as amended, ADR 0005 A8: 64); an epoch's days are split into ceil(n / this) chunks
