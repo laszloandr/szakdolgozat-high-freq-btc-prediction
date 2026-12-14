@@ -62,7 +62,7 @@ so.
    - depth 10 levels per side;
    - gap threshold 2 s for windows and horizons;
    - window `W = 100` grid steps (20 s); A20 (2026-12-12) makes `W` a config value with `W` = 1500
-     (5 min) as the candidate, set after the phase-6 timing;
+     (5 min) as the candidate, set after the phase-6 timing; decided 2026-12-14: `W` = 1500 (A20);
    - training stride 5 (1 s).
 
    The horizon and the threshold were set at the phase-4 gate: 600 s and 20 bps (ADR 0003 A6).

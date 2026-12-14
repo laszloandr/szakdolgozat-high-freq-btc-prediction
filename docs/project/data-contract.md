@@ -226,7 +226,7 @@ class ChunkData:        # read-only, shared by the threads; day days[i] holds ro
     aux: np.ndarray     # float32 [rows, K], normalised
     y: np.ndarray       # the label cache's dtype [rows]
     ts: np.ndarray      # int64 [rows]
-    valid: np.ndarray   # bool [rows]: valid decision point (D3)
+    valid: np.ndarray   # bool [rows]: the sampler's valid points (D3); the one window-dependent field
 
 @dataclass(frozen=True)
 class TrainChunk:
@@ -255,7 +255,7 @@ from it:
 @dataclass(frozen=True)
 class DataSpec:            # declared by each model (phase 6)
     depth: int
-    window_steps: int          # grid steps; W = 100 is 20 s on the 200 ms grid
+    window_steps: int          # grid steps; W = 1500 is 5 min on the 200 ms grid (decision 20)
     price: str                 # raw | ticks | bps          (ADR 0002 B5)
     volume: str                # raw | log1p                (ADR 0002 B6)
     aux: tuple[str, ...]       # subset of the auxiliary columns, in schema order; () = original DeepLOB
@@ -320,7 +320,8 @@ The labels are `y.npy` int8 in the separate `labels/` cache, where `-1` means no
   disk-bound (`hft bench-data`, ADR 0005 Measured). Training therefore reads a seeded permutation of
   the train days in chunks of at most `train_chunk_days` (64) days, each read into RAM before use
   (`load_chunk`, past the page cache) and shuffled within (ADR 0005 A8, measured by
-  `hft bench-chunks`). The load computes every row's model input once, so a batch only gathers its
+  `hft bench-chunks`). The load computes every row's model input once, with the same function as
+  the memmap path and independent of the window and the sampling, so a batch only gathers its
   windows (ADR 0005 A10; a row lies in about `W` / stride windows of an epoch). Batches are prepared on a thread pool sharing the chunk and handed out in
   order (`hft.datasets.producer`, ADR 0005 A9, measured by `hft bench-threads`). Training time per
   run is measured in phase 6 before E0 (ADR 0002 A20).

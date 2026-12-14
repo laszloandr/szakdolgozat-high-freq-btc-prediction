@@ -9,7 +9,7 @@ the signal in a backtest that includes costs. A result is a set of metrics produ
 This project follows the lightweight data science framework in `.claude/` (see `.claude/README.md`).
 
 **State.** Refactoring in progress (`docs/project/implementation-plan.md`): phases 0–4 done (PRs
-#1–#6, the last merged 2026-12-12); phase 5 (windows, sample reading, per-batch z-score) is built on
+#1–#6, the last merged 2026-12-12); phase 5 (windows, sample reading, z-score) is built on
 `refactor/phase-5-windows` (ADR 0005): caches rebuilt under the new keys (byte-identical), the
 data path measured, the validity review passed; the chunked-shuffle measurement
 (`hft bench-chunks`, decision 31) is done, and training will read chunks of 64 preloaded days
@@ -173,12 +173,12 @@ Decided so far:
 - on 2026-12-12: the σ floor of `net_ofi_deep`, 0.179 BTC (A18 rule); its ablation experiment E8
   and the feature-report evidence (ADR 0002 C2, C3); the label stages, storage and candidate
   thresholds (ADR 0003 C1–C7); the trading fee: Bybit spot taker, 0.1 % per side, 20 bps a round
-  trip (11, ADR 0003 A5); a 5-minute window as the candidate, set from the phase-6 timing (20,
+  trip (11, ADR 0003 A5); a 5-minute window as the candidate (decided 2026-12-14) (20,
   ADR 0002 A20); at the phase-4 gate, horizon 10 minutes and threshold 20 bps, the round-trip fee (ADR 0003 A6);
   they may be revisited only after the ablation (ADR 0002 C4); every evaluated model reports the
   calibration of its probabilities (27, ADR 0002 A21); one module per config section, so a new
   section rebuilds no cache (28); the training offset is a seeded permutation per cycle of stride
-  epochs (19 clarified); `W` = 100 in config until the phase-6 timing; the six σ floors in config,
+  epochs (19 clarified); `W` = 100 in config (1500 since 2026-12-14); the six σ floors in config,
   rounded as recorded (ADR 0005 A1–A4);
 - on 2026-12-13: one `dataset` config section and a global shuffle (29); the data-path measurement
   `hft bench-data` with its settings (30); the chunked-shuffle measurement `hft bench-chunks` with

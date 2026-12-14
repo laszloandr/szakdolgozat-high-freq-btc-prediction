@@ -185,7 +185,8 @@ at `W` = 100 and about 276 KB at `W` = 1500.
    - **If the threads scale poorly**, `read()` is vectorised first: one gather per batch over the
      chunk instead of one call per day, with byte-identical output, then measured again. The
      developer judges "poorly" from the measurement. Multiprocessing comes up only if both fail, and
-     then as a new decision.
+     then as a new decision. **Superseded 2026-12-14 by A10:** the threads scaled poorly, and the
+     rows of a chunk are normalised once instead.
    - **Phase 6, with the model:** the window timing (decision 20) runs with asynchronous batch
      preparation, a bounded queue filled by the producer threads while the main thread runs the
      model step, and also without overlap for comparison. Recorded next to end-to-end throughput:
@@ -246,6 +247,25 @@ at `W` = 100 and about 276 KB at `W` = 1500.
     - Rejected: vectorising the per-window path across days (A9's plan; 20–25 % at `W` = 100,
       nothing at 1500, and a batch-sized float64 working set of about 1.5 GB per thread at 1500);
       worker processes (each would need its own chunk or shared memory; decision 32 keeps threads).
+    - **Separation of concerns (developer, 2026-12-15).** `W` = 1500 is the preferred modelling
+      configuration and the primary benchmark case, not an architectural requirement: changing `W`
+      must not change the row-level preprocessing or the persistent caches. The responsibilities,
+      as functions of the existing modules, with no new classes:
+      - persistent storage: the `features` and `labels` stages (raw rows, labels, per-day
+        statistics, metadata); their keys cover no `dataset` value;
+      - row preprocessing: `WindowDataset._normalise_rows`, the one place that turns cache rows
+        into model input, used by both reading paths; it depends on the input configuration
+        (`price`, `volume`, `aux`, `sigma_floor`) and the statistics only;
+      - the in-memory chunk: `load_chunk` → `ChunkData`, row-level arrays, labels, timestamps and
+        day boundaries; its one window-dependent field is `valid`, the sampler's points marked on
+        the rows, built in a second step with the window checks (`_check_windows`);
+      - the sampler: `_index`, `eval_points`, `train_offset`, `train_points`, `chunk_plan`,
+        `train_chunks` (window, stride, offsets, chunks, shuffles, split order);
+      - batch reading and production: `read`/`_gather` (window extraction), `hft.datasets.producer`
+        (threads, order, queue; asynchronous with the model in phases 6–7);
+      - the model and training loop (phases 6–7) see only `Batch`.
+      A test loads the same days with three windows, strides and chunk sizes and finds every
+      row-level array bitwise equal and only `valid` different (section F).
 
 ## B. Design (part of the approved plan)
 
@@ -576,6 +596,33 @@ by mistake (read-only, about 17 s, all passed), which its brief excluded.
 | S4 `per_chunk_load_s` now includes the normalisation, on the pool; a rerun on an uncommitted tree records a dirty revision | Noted with the A10 measurements; the change is committed before the rerun |
 
 After the fixes: 510 fast and 10 slow tests, the smoke run and the smoke `hft bench-threads` pass.
+
+## F. Separation-of-concerns check (2026-12-15)
+
+The developer asked for the code to be checked against the responsibilities of A10's last item.
+Persistent storage, the sampler, the producer and the batch contract already kept to them; the row
+computation already used no window. Four points were fixed, outputs bitwise unchanged (the 12
+golden digests of A10 equal again, against the code before A10):
+
+| Finding | Resolution |
+|---|---|
+| V1 the chunk path and the memmap path each assembled the representation and z-score (which statistic and floor for which column) | One function, `_normalise_rows`, used by both; the memmap path normalises each sample's rows `j−W … j` and drops the first |
+| V2 the per-day load job mixed row normalisation with window-dependent work (the valid mask, the window check) | Two steps: rows (read, file check, normalise), then windows (`valid`, `_check_windows`); `valid` documented as the chunk's one window-dependent field and kept there, so a batch checks its rows with one lookup (looking them up per day instead would cost about 57 calls a batch) |
+| V3 the chunk methods sat inside the sampling section | Their own section of `WindowDataset` |
+| V4 the `dataset` section's docstring still called decision 20 open; a module docstring tied the A10 reasoning to `W` = 1500 | Updated; the reasoning is stated for any `W` and stride |
+
+The second step adds about 0.4–0.9 s to a chunk load (`W` = 1500, six aux: 6.2 s inline, 2.8 s on
+4 threads); peak memory unchanged.
+
+The validity-reviewer compared the old and the new code on synthetic days (`W` 5–130, every
+representation, both auxiliary sets, batches of 1, 7 and 257): 70,368 reference reads and the
+chunk loads bitwise equal, and on 120 corrupted days the same outcome or exception in all 130,500
+reads. **PASS**, nothing critical; its three suggestions are done: the check that the indexed
+points are still labelled and usable moved to the window step (it uses the sampler's index), so
+the row step reads nothing window-dependent; the separation test uses windows that all have valid
+points, and a second test finds a day's rows the same alone, with other days and on threads (a
+mutant that leaves rows outside every valid window unset fails it); a redundant `errstate` left a
+test. After them: 512 fast and 10 slow tests, the smoke run and the smoke `hft bench-threads` pass.
 
 ## Consequences
 

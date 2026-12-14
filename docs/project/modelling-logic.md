@@ -76,8 +76,8 @@ Short definitions; the sections below give the details. Units in brackets.
 
 | Term | Meaning |
 |---|---|
-| level block | The `100 × 40` input: 100 grid points × 10 levels × `[ask_p, ask_s, bid_p, bid_s]` (decision 8). |
-| auxiliary block | Optional `100 × K` input of the auxiliary features above; it joins DeepLOB before the LSTM. |
+| level block | The `W × 40` input: `W` grid points (1500 decided; the paper 100) × 10 levels × `[ask_p, ask_s, bid_p, bid_s]` (decision 8). |
+| auxiliary block | Optional `W × K` input of the auxiliary features above; it joins DeepLOB before the LSTM. |
 | price representation | What a price column means: `raw` (the price), `ticks` (signed distance from the mid in ticks) or `bps` (signed distance from the mid in basis points). |
 | volume representation | What a size column means: `raw` (BTC) or `log1p` (`log(1 + size)`). |
 | bps (basis point) | 0.01 % = 10⁻⁴. |
@@ -297,8 +297,8 @@ Required before any of them is used as a model input:
 
 ## 4. Inputs to DeepLOB (cache and statistics built in phase 3; applied when read, phase 5)
 
-The model gets two inputs per sample: the **level block**, a `100 × 40` matrix in the original
-layout, and optionally an **auxiliary block**, `100 × K`. What the numbers in them mean is
+The model gets two inputs per sample: the **level block**, a `W × 40` matrix in the original
+layout (`W` = 1500, decision 20), and optionally an **auxiliary block**, `W × K`. What the numbers in them mean is
 configured, so that one DeepLOB implementation can be trained on each variant.
 
 ### 4.1 Level block: 40 columns (layout decided, decision 8)
@@ -464,9 +464,10 @@ Kept from the original: three classes by a threshold on the forward return.
 - target: the label at `t` (section 5);
 - the timestamp `t`, which travels with the prediction.
 
-**Valid sample:** the window `[t − 20 s, t]` and the horizon `[t, t + H]` lie in one block. Example
-with H = 10 min: a sample at 12:00:20 needs continuous data from 12:00:00 to 12:10:20. A 5 s outage
-at 12:05:00 removes it, because its label would span a period with unknown prices.
+**Valid sample:** the window `[t − 5 min, t]` (`W` = 1500) and the horizon `[t, t + H]` lie in one
+block. Example with H = 10 min: a sample at 12:05:00 needs continuous data from 12:00:00 to
+12:15:00. A 5 s outage at 12:10:00 removes it, because its label would span a period with unknown
+prices.
 Windows and horizons also stay inside one UTC day (**decided**, decision 6): the loss is
 (window + horizon) / 1 day, about 0.7 % for 20 s + 10 min and about 1 % for 5 min + 10 min, and one
 day's statistics apply to the whole sample.
@@ -492,8 +493,8 @@ which of them become samples:
   batch only copies its windows (ADR 0005 A10). Training batches are prepared on CPU threads that
   share the chunk, in order, so the batches do not depend on the thread count (ADR 0005 A9).
 - **Built in phase 5** (`hft.datasets.windows.WindowDataset`, ADR 0005): the representation and the
-  z-score are applied per batch; a batch holds the level block, the auxiliary block, the labels and
-  the decision times. The input configuration is the `dataset` config section.
+  z-score are applied to each row by one function, independent of the window (A10); a batch holds
+  the level block, the auxiliary block, the labels and the decision times. The input configuration is the `dataset` config section.
 
 ## 8. Models (phase 6)
 
@@ -520,9 +521,9 @@ unchanged. The auxiliary block bypasses them, because the 1×2 and 1×10 convolu
 on the level layout. It is concatenated with the Inception output at each time step, before the LSTM:
 
 ```
-level block (100 × 40) → CNN → Inception → (100 × C) ─┐
-                                                      ├─ concat (100 × (C + K)) → LSTM → 3 classes
-auxiliary block (100 × K) ────────────────────────────┘
+level block (W × 40) → CNN → Inception → (W × C) ─┐
+                                                  ├─ concat (W × (C + K)) → LSTM → 3 classes
+auxiliary block (W × K) ──────────────────────────┘
 ```
 
 - **Alignment:** row `j` of the auxiliary block belongs to the same grid point as row `j` of the level

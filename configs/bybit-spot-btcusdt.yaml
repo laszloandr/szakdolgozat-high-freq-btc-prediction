@@ -83,7 +83,7 @@ dataset:                        # phase 5; how samples are read (ADR 0005)
 
 bench_data:                     # `hft bench-data`: data-path throughput (ADR 0005 A6, developer 2026-12-13)
   split: train
-  windows: [100, 1500]          # decision 20 candidates
+  windows: [100, 1500]          # decision 20's candidates when measured (1500 decided 2026-12-14)
   batch_sizes: [256, 1024]      # decision 10 open; 1,024 recommended
   orders: [sequential, shuffled]  # same decision points (training stride, epoch 0) in both orders
   inputs:                       # E0 and the most expensive input

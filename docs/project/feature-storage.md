@@ -593,7 +593,7 @@ Representations are never combined in one tensor.
 2. **Built or planned.**
    - Built: ingest, store, block ids, OFI, grid cache, statistics, feature report, splits module,
      the runner's input identity, the label evidence (`label_report`) and the labels (phase 4),
-     the sample index and the per-batch transformation (phase 5).
+     the sample index, the row transformation and the batch reading (phase 5).
    - Planned: models (phase 6), training,
      evaluation and ablation (phase 7), backtest (phase 8).
 3. **Sufficient and representation-independent.** Yes, for every planned experiment: three price
@@ -614,11 +614,13 @@ Representations are never combined in one tensor.
      precision.
    - Leakage: none. Representations work within a row, `mid_return` uses the previous point of the
      same block, and the statistics come from D−5 … D−1.
-   - Overhead: elementwise work per batch. The risk of random memmap reads from disk was real: a
-     global shuffle needed 5.3 hours per epoch of the data path. Training therefore reads chunks of
-     64 days preloaded into RAM: 6.8 minutes per epoch for E0, 15.2 for the largest input, on one
-     core (ADR 0005 A8). Whether threads shorten it is measured in phase 5 (A9), the training time
-     per run in phase 6 (ADR 0002 A20).
+   - Overhead: elementwise work once per row of a loaded chunk. The risk of random memmap reads
+     from disk was real: a global shuffle needed 5.3 hours per epoch of the data path. Training
+     therefore reads chunks of 64 days preloaded into RAM (ADR 0005 A8). The threads scaled poorly
+     at `W` = 100 (A9's measurement), so the rows of a chunk are normalised once and a batch only
+     gathers (A10): about 12× faster; at `W` = 1500 an epoch's data path takes about 15 minutes on
+     one thread and 5.5 on four. The training time per run is measured in phase 6 (ADR 0002
+     A20).
 7. **Original intention of decision 23.** Yes: one un-normalised cache, representations and z-score
    on demand, and small statistics files, with no per-experiment normalised datasets. It is simpler
    than first proposed: no stored mid or derived auxiliary columns, `.npy` instead of Parquet, and
