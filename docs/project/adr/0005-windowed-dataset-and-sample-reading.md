@@ -4,7 +4,7 @@
   Implemented in phase 5 on branch `refactor/phase-5-windows`.
 - **Deciders:** the developer (decisions and values), Claude (evidence, design and wording).
 - **Related:**
-  - `implementation-plan.md` §3, §4 (phase 5) and §6 (decisions 7, 10, 15, 19, 20, 28–30);
+  - `implementation-plan.md` §3, §4 (phase 5) and §6 (decisions 7, 10, 15, 19, 20, 28–32);
   - ADR 0002 (A2, A9, A13, A18–A20, B5–B7, B10), ADR 0003 (A3, C4);
   - `data-contract.md` ("Feature cache and `WindowDataset`"), `evaluation-protocol.md` ("Splits",
     "Decision points");
@@ -203,6 +203,48 @@ at `W` = 100 and about 276 KB at `W` = 1500.
    - Excluded: free-threaded Python (the toolchain stays the standard Python 3.14 build, ADR 0004);
      preprocessing on MPS (only the finished float32 batch is copied to the device); a torch
      `DataLoader` with worker processes.
+10. **Every row of a chunk normalised once; a batch gathers its windows** (developer, 2026-12-14;
+    the step A9 takes when the threads scale poorly, in a better form than planned).
+    - **Evidence** (thread measurement and A10 measurements below). The threads scaled poorly at
+      `W` = 100: 1.45–1.54× on 2 threads, no gain on 4, slower on 8. Separate processes on the same
+      work scaled 1.93× and 3.68× on 2 and 4, threads 1.4× and 1.06×, so the GIL was the limit, not
+      memory bandwidth. But splitting a batch by day cost only 20–25 % at `W` = 100 and nothing at
+      `W` = 1500 (a 57-day batch against a 1-day batch), so vectorising `read()` across days, as A9
+      planned, would have gained little. At `W` = 1500 the threads already scaled (3.4× on 4), and
+      the cost was arithmetic: 3.8 thousand samples a second per thread for the six-aux input, about
+      2.8 hours of the data path per epoch on one thread. A grid row's model input depends only on
+      the row, its day's statistics and, for `mid_return`, the row before it, yet every window
+      computed its rows again: at stride 5 a row lies in about W / 5 = 300 windows of an epoch, and
+      in 1500 windows of a val pass.
+    - **Decision.** `load_chunk` computes every row of the chunk's days once, with the same
+      functions, statistics and float64 arithmetic as before, cast to float32, into one read-only
+      array per block (`ChunkData`: `level`, `aux`, `y`, `ts`, a per-row valid mask and each day's
+      first row). The days are computed on the producer's threads, one day a job, each writing its
+      own rows; inline without threads. `read(..., data=chunk)` takes each sample's rows
+      `j−W+1 … j` with one fancy index. The per-window reading from the memmaps stays unchanged as
+      the reference and as the path of the data-path measurement.
+    - **Bitwise the same.** Every value is the same float64 operation on the same element with the
+      same day statistics, cast once. Shown by 12 golden digests taken before and after the change
+      on the real cache (E0 and the six-aux input, `W` 100 and 1500, batches from a loaded chunk,
+      from the memmaps and from val; all equal), by tests over every price and volume
+      representation, both auxiliary sets, `W` = 1500, mixed-day, edge and empty batches, and by a
+      real-data test at `W` = 1500.
+    - **Checks.** A non-finite value inside a valid window fails when the chunk is loaded, naming
+      the day; rows outside every valid window (holes, unlabelled ends) may be undefined and are
+      never served. A requested row that is not a valid decision point, also one past the day's
+      end or negative, still raises (D3), as does a day outside the chunk. A non-finite auxiliary σ
+      now fails when the dataset is built, like a zero level σ (B4).
+    - **Memory.** The chunk holds float32 rows instead of the raw columns: about 194 bytes a row
+      for the six-aux input against 185, about 4.8 GB for 57 days. Loading adds the float64
+      temporaries of the days being computed, about 0.5 GB per thread, and the batches in flight add
+      283 MB each at `W` = 1500 (`B` = 1024, six aux). Measured peaks below.
+    - **Evaluation (phase 7).** Val and test passes read every point in time order; they will go
+      through chunks of consecutive days with the same mechanism (planned, built in phase 7).
+    - `W` = 1500 is the main case of the measurements; decision 20 stays open until the phase-6
+      timing.
+    - Rejected: vectorising the per-window path across days (A9's plan; 20–25 % at `W` = 100,
+      nothing at 1500, and a batch-sized float64 working set of about 1.5 GB per thread at 1500);
+      worker processes (each would need its own chunk or shared memory; decision 32 keeps threads).
 
 ## B. Design (part of the approved plan)
 
@@ -218,14 +260,15 @@ at `W` = 100 and about 276 KB at `W` = 1500.
    `y` int64, `ts` int64 (the decision time, `ts[j]`; D14) and the day index. Per day of the batch
    it gathers rows `j−W … j` from the memmaps, applies `hft.features.represent` (the functions that
    computed the statistics) in float64, z-scores with the statistics of days D−k … D−1 (per kind for
-   the level block; per column with its floor for the auxiliary block) and casts to float32. A
+   the level block; per column with its floor for the auxiliary block) and casts to float32. From
+   a loaded chunk the same values are computed once per row and only gathered (A10). A
    non-finite value in a valid window raises, and so does a requested row that is not a valid
    decision point (a caller that builds its own rows cannot read across a gap). Plain numpy, no torch `DataLoader` or worker
    processes until a measurement calls for them. Threads for batch preparation: A9.
 4. **Checks when a dataset is built.** The warm-up split is refused (statistics only); the test
    split needs `allow_test=True`; the label cache must name this feature cache in its
    `_stage.json`, have the horizon and threshold of the `labels` config, the same grid and, per
-   day, the same number of points and the same first `ts`; a zero or non-finite level σ fails (decision 15); the days on which a floor binds are
+   day, the same number of points and the same first `ts`; a zero or non-finite level σ fails (decision 15), and so does a non-finite auxiliary σ (A10); the days on which a floor binds are
    listed in `floor_bound`, for the run record of the stage that uses the dataset (phase 7).
 5. **Embargo check** (config validation): `embargo_days × 1 day ≥ (W + train_stride) × grid +
    horizon`, as the protocol states it. It is a conservative extra: the guarantee that no train
@@ -384,6 +427,82 @@ Readings:
 - The data path is single-threaded numpy: the process used one of 12 cores (99 % in `ps` during
   the run; CPU time is not recorded per setting).
 
+## Thread measurement (2026-12-14, run `20261214T163504Z-576a6f`)
+
+`hft bench-threads` on the code before A10 (`b261ada`): A9's settings, `W` = 100, `B` = 1024, two
+chunks of epoch 0, 1 and 2 per setting (2 × 57 days, about 9.76 million samples), 30 settings, all
+succeeded. Within a repetition every setting read the same samples in the same order
+(`order_sha256`). Ranges over the three repetitions:
+
+| Input | Setting | Samples/s | Speed-up vs 1 thread | Efficiency | Cores | Batch p99 (ms) | Epoch (min) |
+|---|---|---|---|---|---|---|---|
+| E0 | inline | 94,708–97,062 | 0.99–1.02 | – | 0.98 | 13–16 | 6.6–6.8 |
+| E0 | 1 thread | 93,964–97,581 | 1 | 1 | 0.98–0.99 | 13–16 | 6.6–6.9 |
+| E0 | 2 threads | 141,294–144,628 | 1.45–1.54 | 0.72–0.77 | 1.77–1.78 | 17–20 | 4.5–4.6 |
+| E0 | 4 threads | 137,887–140,441 | 1.44–1.49 | 0.36–0.37 | 2.53–2.54 | 39–40 | 4.6–4.7 |
+| E0 | 8 threads | 92,454–93,472 | 0.95–0.99 | 0.12 | 2.83–2.84 | 100–105 | 6.9–7.0 |
+| max | inline | 42,881–43,392 | 0.99–1.01 | – | 0.99 | 26–27 | 14.8–15.1 |
+| max | 1 thread | 43,010–43,891 | 1 | 1 | 0.99 | 26–27 | 14.7–15.0 |
+| max | 2 threads | 64,457–64,936 | 1.48–1.50 | 0.74–0.75 | 1.78 | 34–35 | 9.9–10.0 |
+| max | 4 threads | 59,398–61,156 | 1.35–1.41 | 0.34–0.35 | 2.57–2.59 | 87–95 | 10.6–10.9 |
+| max | 8 threads | 37,266–37,679 | 0.85–0.88 | 0.11 | 2.92 | 237–246 | 17.1–17.3 |
+
+Readings:
+- The pool costs nothing (inline and 1 thread within 2 %); 2 threads give about 1.5×, more threads
+  nothing or less, with longer batch latency. Repetitions on other days agree within 3 %.
+- A chunk load took 1.1–1.6 s and the consumer waited 1.2–1.8 s at a chunk switch, about 12 s per
+  epoch. Footprint 6.6–7.4 GB, memory pressure normal throughout, no swap growth, also at 8
+  threads.
+- Why the threads stalled (ad-hoc probes, 8 days, 16 samples per day per batch as in production):
+  separate processes 45,125 / 87,112 / 166,181 samples/s on 1 / 2 / 4, threads 46,195 / 64,442 /
+  49,110, so the GIL was the limit. At `W` = 1500 the same probe gave threads 3,818 / 7,135 /
+  12,878 and processes 3,703 / 7,092 / 13,514: there the threads scale and the arithmetic is the
+  cost. A 57-day batch took 18.7 / 32.3 ms (E0 / max, `W` = 100) against 14.2 / 25.8 ms for a
+  1-day val batch, and 204 / 397 ms against 205 / 386 ms at `W` = 1500 (times include hashing the
+  batch). These led to A10.
+
+## A10 measurements (2026-12-14, ad-hoc probes)
+
+Ad-hoc scripts, not tracked runs; the tracked post-A10 numbers come from a new `hft bench-threads`
+run (the developer's), on a committed revision. Its `per_chunk_load_s` includes the normalisation
+of the chunk's rows, on the pool when there is one, so it is not comparable with run
+`20261214T163504Z-576a6f`. Each setting ran in its own process through `produce`: epoch 0's first chunk
+(57 days) loaded and normalised, then 300 batches at `W` = 1500 or 2,000 at `W` = 100, `B` = 1024,
+`queue_depth` 16, the consumer dropping each batch at once. Base footprint before the load is
+2.5 GB (the index of 452 days). Six-aux input unless noted.
+
+| `W` | Threads | Load (s) | Samples/s | Batch p99 (ms) | Peak footprint over base (GB) |
+|---|---|---|---|---|---|
+| 100 | inline | 6.0 | 546,136 | 2 | 5.09 |
+| 100 | 1 | 5.4 | 541,939 | 2 | 5.09 |
+| 100 | 2 | 3.1 | 1,064,675 | 2 | 5.47 |
+| 100 | 4 | 1.8 | 1,098,673 | 18 | 6.22 |
+| 100 | 8 | 2.1 | 2,244,972 | 15 | 7.72 |
+| 1500 | inline | 5.3 | 44,634 | 71 | 5.58 |
+| 1500 | 1 | 5.4 | 47,610 | 55 | 5.58 |
+| 1500 | 2 | 3.2 | 85,816 | 140 | 6.68 |
+| 1500 | 4 | 2.4 | 124,858 | 228 | 8.38 |
+| 1500 | 8 | 2.3 | 67,571 | 704 | 10.92 |
+| 1500, E0 | inline | 2.4 | 89,238 | 15 | 4.91 |
+| 1500, E0 | 4 | 1.1 | 138,808 | 469 | 8.71 |
+
+- **Speed.** Against the code before A10: at `W` = 100 inline 43 → 546 thousand samples/s for the
+  six-aux input (about 13×); at `W` = 1500 one thread 3.8 → 45–48 thousand (about 12×), four
+  threads 12.9 → 125 thousand. An epoch at `W` = 1500 (38.5 million samples) takes about 15 minutes
+  of the data path inline and 5.5 minutes on 4 threads, loads included, against 2.8 hours and
+  50 minutes before; a val pass (25.3 million points) would take about 9.5 minutes inline instead
+  of 1.8 hours. Each run measures 2–12 s, so single numbers carry noise of perhaps 10–20 %; the
+  drop at 8 threads for `W` = 1500 is not explained yet (memory bandwidth at 283 MB a batch is
+  likely, not shown) and wants the tracked rerun.
+- **Memory.** The load alone (two batches) peaked 5.58, 5.58, 6.66 and 7.66 GB over the base on
+  0, 1, 4 and 8 threads: the chunk's 4.8 GB plus about 0.5 GB of float64 temporaries per thread
+  computing a day. The batches add the rest: up to 1.7 GB on 4 threads and 3.3 GB on 8 at
+  `W` = 1500. With 4 threads at `W` = 1500 a smaller queue lowered the peak only a little (10.14 GB
+  at depth 5, 10.39 at 8, 10.86 at 16, base included), because an instant consumer leaves few
+  batches waiting; with the model as consumer (phase 6) up to `queue_depth` batches of 283 MB wait.
+  The code before A10 held the raw chunk: 6.6–7.4 GB with its base.
+- **Equality.** All 12 golden digests equal (A10).
+
 ## C. Validity review (2026-12-13)
 
 No look-ahead in any batch value, nothing critical; 5 warnings and 6 suggestions, handled as follows.
@@ -434,6 +553,29 @@ pool drains before a chunk is dropped); precision and the causal z-score are unc
 
 After the fixes: 478 fast and 9 slow tests, the smoke run and the smoke `hft bench-threads` pass.
 
+## E. Validity review of A10 (2026-12-14)
+
+The validity-reviewer read the uncommitted A10 change, ran the fast tests and three experiments of
+its own on synthetic days. **PASS**, nothing critical. Confirmed: no served value differs from the
+memmap reference (`W` 100 and 1500, every price and volume representation, both auxiliary sets,
+days loaded on 4 threads in reverse order, batches of 1, 7 and 257: 0 differences); numpy's
+`obi_l10` sum and `log1p` give the same bits for any row count, offset and stride; the load's
+finite check fails in exactly the cases where some valid window's reference read fails (1,200
+trials, no disagreement); no window or the row before it crosses a day boundary of the concatenated
+arrays (`j ≥ W`); statistics, decision row, label and `ts` are unchanged (D1, D14); the threaded
+load writes disjoint rows and passes on the first failure. It also ran the 8 real-data slow tests
+by mistake (read-only, about 17 s, all passed), which its brief excluded.
+
+| Finding | Resolution |
+|---|---|
+| W1 the tests for a row past the day's end and a negative row passed without the range guards: neither landed on a valid point of the neighbouring day | Test with rows that land on the neighbouring day's first and last valid point; fails against a mutant without the guards |
+| S1 the non-finite test put the value on a decision point; nothing tested a value only inside windows or in the row before a window (`mid_return`) | Both cases added, and a NaN outside every valid window that must not fail; a mutant checking only the decision row fails them |
+| S2 the threaded load was tested only on success; duplicate or unsorted days untested | The non-finite and replaced-file tests run inline and on 3 threads; `[3, 1, 1]` loads the same chunk as `[1, 3]` |
+| S3 (before A10) a label or block file replaced with the same length would serve an invalid point | `load_chunk` checks that every indexed point is still labelled and usable in the loaded files; test for `y` and `block` |
+| S4 `per_chunk_load_s` now includes the normalisation, on the pool; a rerun on an uncommitted tree records a dirty revision | Noted with the A10 measurements; the change is committed before the rerun |
+
+After the fixes: 510 fast and 10 slow tests, the smoke run and the smoke `hft bench-threads` pass.
+
 ## Consequences
 
 - `gpu_loaders.py` is moved to `src/hft/datasets/windows.py` and rewritten; nothing of its logic is
@@ -448,3 +590,6 @@ After the fixes: 478 fast and 9 slow tests, the smoke run and the smoke `hft ben
   point once per cycle of decision 19.
 - A9 adds a thread benchmark to phase 5, asynchronous batch preparation to the phase-6 timing and
   the phase-7 trainer; neither changes a cache key.
+- A10 changes what a loaded chunk holds and how a batch is read from it, with bitwise the same
+  samples; no cache key, sampling rule or order changes. The thread and queue-depth decisions
+  (32) take the post-A10 measurements; the thread benchmark is rerun.

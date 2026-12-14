@@ -490,15 +490,18 @@ Neither floor binds here: `obi_l1`'s floor is 0.250 and `net_ofi`'s 0.088, both 
 A batch stacks such rows into float32 arrays: 100 rows per sample, 40 level columns and K auxiliary
 columns.
 
-**Stored: in memory only.** The inputs are computed for each batch and discarded after it. Nothing
-normalised is ever written to disk. In training the cache rows come from the chunk loaded into RAM
-(about 5 GB for 64 days, read-only), in evaluation from the memmaps in time order. Training batches
+**Stored: in memory only.** Nothing normalised is ever written to disk. In training, loading a chunk
+computes every row of its days once and holds the result in RAM (about 5 GB for 57 days,
+read-only); a batch only gathers its windows from it (ADR 0005 A10), bitwise the same as computing
+each window on its own. In evaluation the inputs are computed per batch from the memmaps in time
+order and discarded after it (phase 7 moves evaluation to chunks of consecutive days). Training batches
 are prepared on a pool of threads that share the chunk and are handed out in order, so the result
 does not depend on the thread count (ADR 0005 A9).
 
 Code: `hft.datasets.windows.WindowDataset.read`, which calls `hft.features.represent` and
 `hft.features.normalize.zscore` and returns a `Batch` (level block, auxiliary block, `y`, `ts`);
-`load_chunk` for the training chunk; `hft.datasets.producer.produce` for the threads.
+`load_chunk` for the training chunk (the same functions, once per row);
+`hft.datasets.producer.produce` for the threads.
 
 ### 2.9 Models and evaluation [planned, phases 6–8]
 

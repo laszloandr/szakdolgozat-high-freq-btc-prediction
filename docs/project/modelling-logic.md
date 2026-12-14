@@ -488,8 +488,9 @@ which of them become samples:
   epoch permutes the train days, splits them into 8 even chunks (452 days: 4 × 57, 4 × 56), reads a
   chunk's days into RAM and shuffles their points; a global shuffle over memory-mapped files was
   disk-bound (5.3 hours per epoch of the data path). Val and test stay in time order and are read
-  from the memory-mapped files. Training batches are prepared on CPU threads that share the chunk,
-  in order, so the batches do not depend on the thread count (ADR 0005 A9).
+  from the memory-mapped files. Loading a chunk computes every row's normalised input once, so a
+  batch only copies its windows (ADR 0005 A10). Training batches are prepared on CPU threads that
+  share the chunk, in order, so the batches do not depend on the thread count (ADR 0005 A9).
 - **Built in phase 5** (`hft.datasets.windows.WindowDataset`, ADR 0005): the representation and the
   z-score are applied per batch; a batch holds the level block, the auxiliary block, the labels and
   the decision times. The input configuration is the `dataset` config section.

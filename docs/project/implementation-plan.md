@@ -67,8 +67,18 @@ Status:
   - validity review of A8/A9 2026-12-14: no critical finding; its warning (data-only starvation
     is no scaling signal) and seven suggestions are fixed (ADR 0005 D); 478 fast and 9 slow tests
     pass;
-  - still to do: the developer's `hft bench-threads` run (about 1–1.5 hours) and its results in
-    ADR 0005; then the phase-5 PR.
+  - measured 2026-12-14 by run `20261214T163504Z-576a6f` (`hft bench-threads`, the developer's):
+    2 threads about 1.5×, 4 no further gain, 8 slower; the GIL was the limit at `W` = 100
+    (ADR 0005, Thread measurement);
+  - decided 2026-12-14 (developer, ADR 0005 A10): every row of a loaded chunk is normalised once
+    and a batch only gathers its windows, bitwise the same samples (12 golden digests on the real
+    cache); about 12–13× faster inline at `W` = 100 and 1500; the per-window vectorisation A9
+    planned is not built;
+  - validity review of A10 2026-12-14: PASS, nothing critical; its warning (two boundary tests
+    did not exercise the guards) and four suggestions are fixed (ADR 0005 E); 510 fast and 10 slow
+    tests pass;
+  - still to do: a new `hft bench-threads` run (the developer's), the thread count and queue
+    depth (32); then the phase-5 PR.
 - Earlier steps:
   - Decisions 7 (phase-3 values), 8 and 13 were taken on 2026-12-06.
   - Proposals 14–20 were recorded on 2026-12-07 (§6).
@@ -263,7 +273,7 @@ src/hft/
     splits.py      Split enum, date ranges, embargo validation, test guard
     windows.py     WindowDataset over memmapped day caches; valid-index construction; applies the
                    representation and z-score per batch (decision 23); training chunks of preloaded
-                   days (decision 29 as amended)
+                   days (decision 29 as amended), normalised once per row (ADR 0005 A10)
     npy.py         .npy read into RAM past the page cache (F_NOCACHE)
     producer.py    batches prepared on a thread pool over a loaded chunk, in order (decision 32)
     bench.py       hft bench-data: data-path throughput as a tracked run (decision 30)
@@ -638,7 +648,7 @@ joined the pipeline.**
 | Embargo | Config validation rejects an embargo shorter than window + horizon + stride in time. Samples whose window or horizon touches the embargo are excluded. |
 | Test guard | `windows(Split.TEST)` raises without `allow_test` |
 | Train sampling | Shuffle inside train only, seeded; val and test sequential. With decision 19: train uses `stride` with a new random offset `0 … stride−1` per epoch, drawn from the run seed and the epoch number, so every valid point serves as a decision point over the epochs. With decision 29 as amended (ADR 0005 A8): a seeded permutation of the train days in chunks of 64 days, each preloaded into RAM and shuffled within the chunk. |
-| Batch preparation threads (decision 32, ADR 0005 A9) | A producer that prepares whole batches on 1, 2, 4 or 8 threads sharing the preloaded chunk, delivering them in order; a benchmark of the thread counts (throughput, latency p50/p95/p99, queue starvation, CPU time, speed-up, footprint). If the threads scale poorly, `read()` is vectorised over the chunk first, with byte-identical output. No free-threaded Python, no MPS preprocessing. |
+| Batch preparation threads (decision 32, ADR 0005 A9) | A producer that prepares whole batches on 1, 2, 4 or 8 threads sharing the preloaded chunk, delivering them in order; a benchmark of the thread counts (throughput, latency p50/p95/p99, queue starvation, CPU time, speed-up, footprint). If the threads scale poorly, `read()` is vectorised over the chunk first, with byte-identical output (done in another form: A10, every row of a chunk normalised once at load). No free-threaded Python, no MPS preprocessing. |
 | Evaluation sampling | With decision 19: val, test and the backtest use every valid grid point (`stride = 1`), as a live system deciding every 200 ms would |
 | Representation on read | Decision 23: each sample reads its window plus one previous row from the memmap; the configured price and volume representation, the selected derived auxiliary columns and the day's z-score are applied per batch; the auxiliary block is returned separately. Throughput is measured before any optimisation. |
 | Window length (decision 20, ADR 0002 A20) | `W` is a config value; the index requires the whole window `j−W+1 … j` inside one block and one UTC day. `W` = 100 and 1500 must both work; the ablation's value is set after the phase-6 timing. |
@@ -658,16 +668,18 @@ joined the pipeline.**
 - The guard test parses `src/` for `allow_test`; its allow-list is empty until phase 7.
 - Training order (decision 29 as amended, ADR 0005 A8): `train_chunks(epoch)` splits a seeded
   permutation of the train days into ceil(n / `train_chunk_days`) even chunks, each holding the
-  epoch's points of its days, shuffled; `load_chunk(days)` reads them into RAM (`npy.read_npy`);
-  `read(day_idx, rows, data=chunk)` serves batches from there and refuses a day outside the chunk.
+  epoch's points of its days, shuffled; `load_chunk(days)` reads them into RAM (`npy.read_npy`)
+  and normalises every row once (ADR 0005 A10, on the producer's threads); `read(day_idx, rows,
+  data=chunk)` gathers the windows from there, bitwise equal to the memmap path, and refuses a day
+  outside the chunk.
 - `hft.datasets.producer.produce` (decision 32, ADR 0005 A9): the batches of an epoch's chunks on
   a `ThreadPoolExecutor` (or inline with 0 threads), at most `queue_depth` in flight, in order;
   per-batch read time, consumer wait and starvation. `hft bench-threads` measures it.
 
 **Risks.** Random access across many memmapped days is slow on first touch: measured, a global
 shuffle is disk-bound (ADR 0005 Measured); training reads chunks of 64 preloaded days (A8). Whether
-batch preparation scales on threads is measured before the model needs it (A9); if it scales poorly,
-`read()` is vectorised first. A training epoch is about 38.7 million
+batch preparation scales on threads is measured before the model needs it (A9); it scaled poorly at
+`W` = 100, and the rows of a chunk are now normalised once (A10). A training epoch is about 38.7 million
 samples and a val pass 25.5 million (all val points, decision 19); the per-epoch val pass of early
 stopping is a phase-7 cost to plan from the measurement.
 **Acceptance.** These are the acceptance tests for D3 and D4:
@@ -684,6 +696,8 @@ stopping is a phase-7 cost to plan from the measurement.
 - The chunked epoch uses every training point of the epoch exactly once (decision 19 still holds
   per cycle of `stride` epochs), and the same seed gives the same order.
 - Batches are byte-identical for 1, 2, 4 and 8 threads, in the same order (decision 32).
+- A batch read from a loaded chunk equals the memmap batch bit for bit, for every representation,
+  auxiliary set and `W` = 100 and 1500 (ADR 0005 A10).
 - The thread benchmark is measured and recorded in ADR 0005.
 - The validity-reviewer agent signs off.
 
@@ -895,7 +909,7 @@ Recommendations are marked. Values are never chosen in code (`.claude/rules/conf
 | 29 | Dataset config (phase 5) | **Decided 2026-12-13 (ADR 0005 A5):** one `dataset` section with `window`, `train_stride`, `price`, `volume`, `aux` and `sigma_floor`; one seeded global shuffle over the train days per epoch (a day-chunked shuffle only if the measurement shows the disk is the bottleneck). **Amended 2026-12-13 (developer, ADR 0005 A8):** the disk was the bottleneck (global shuffle 5.3 h per epoch of the data path for E0); training reads a seeded permutation of the train days in chunks of 64 days, each read into RAM before use (`preload`) and shuffled within the chunk; no prefetch (gain ≤ 1.6 % for twice the memory). Measured: E0 95,249 samples/s (6.8 min per epoch), max input 42,442 (15.2 min), footprint 8.6 GB. The chunk size is the config value `dataset.train_chunk_days` (64), the largest chunk: the days are split into ⌈n / 64⌉ chunks as evenly as possible (452 train days: 4 × 57 and 4 × 56; developer, 2026-12-14); evaluation stays in time order. Rejected: memmap chunks (28–39 % slower for E0), 8 days (weaker mixing for 1–2 min per epoch), 128 days (not measured with preload). |
 | 30 | Data-path measurement (phase 5) | **Decided 2026-12-13 (ADR 0005 A6):** `hft bench-data`, a tracked run; windows 100 and 1500, batch sizes 256 and 1024, sequential and shuffled order over the same decision points (same stride), inputs E0 and `bps`/`log1p`/all six auxiliary columns, 50 batches per setting; samples/s, MB/s, latency p50/p95/p99, peak memory (`ru_maxrss` in bytes), estimated epoch and val-pass time of the data path, hardware, active inputs. |
 | 31 | Chunked-shuffle measurement (phase 5) | **Decided 2026-12-13 (ADR 0005 A7):** `hft bench-chunks`, a tracked run; strategies memmap, preload and prefetch (double buffering); chunks of 8, 16, 32, 64 and 128 days, `W` = 100, `B` = 1024, stride 5, inputs E0 and the six-aux input; 3 repetitions with seeded draws of train days, 3 consecutive chunks each; an 8 GB budget for chunk data held at once (settings over it are skipped); every setting starts with its files evicted from the page cache; the production data path stays unchanged until the results are reviewed. Pilot (`C` = 8): run `20261213T153456Z-e0dee1`. Full run `20261213T161931Z-b26d32`, stopped by the developer after repetition 0 (the 8 GB was meant as a target, not a skip limit; 6 settings were skipped); results in ADR 0005, they led to the amendment of decision 29. |
-| 32 | Parallel and asynchronous batch preparation (phases 5–7) | **Decided 2026-12-13 (developer, ADR 0005 A9):** phase 5 benchmarks batch preparation on 1, 2, 4 and 8 threads that share the preloaded chunk (shared memory, no multiprocessing), data only; if they scale poorly, `read()` is vectorised over the chunk first. Phase 6 measures asynchronous preparation (a bounded queue while the model step runs) with and without overlap; phase 7's trainer uses it. Recorded: end-to-end throughput, batch latency p95/p99, queue starvation, GPU idle time (phase 6–7), CPU time. Float64 intermediates and byte-identical, ordered batches for any thread count. Excluded: free-threaded Python, MPS preprocessing, a torch `DataLoader` with worker processes. **Benchmark values (developer, 2026-12-14):** `hft bench-threads` with threads 1, 2, 4, 8 and an inline reference (no pool) in every repetition, `queue_depth` 16, 2 chunks per setting, 3 repetitions; `ThreadPoolExecutor` with at most `queue_depth` batches submitted. **Open:** the thread count and the queue depth, set by the developer from the measurements. |
+| 32 | Parallel and asynchronous batch preparation (phases 5–7) | **Decided 2026-12-13 (developer, ADR 0005 A9):** phase 5 benchmarks batch preparation on 1, 2, 4 and 8 threads that share the preloaded chunk (shared memory, no multiprocessing), data only; if they scale poorly, `read()` is vectorised over the chunk first. Phase 6 measures asynchronous preparation (a bounded queue while the model step runs) with and without overlap; phase 7's trainer uses it. Recorded: end-to-end throughput, batch latency p95/p99, queue starvation, GPU idle time (phase 6–7), CPU time. Float64 intermediates and byte-identical, ordered batches for any thread count. Excluded: free-threaded Python, MPS preprocessing, a torch `DataLoader` with worker processes. **Benchmark values (developer, 2026-12-14):** `hft bench-threads` with threads 1, 2, 4, 8 and an inline reference (no pool) in every repetition, `queue_depth` 16, 2 chunks per setting, 3 repetitions; `ThreadPoolExecutor` with at most `queue_depth` batches submitted. **Measured 2026-12-14** (run `20261214T163504Z-576a6f`): 2 threads about 1.5×, 4 no gain, 8 slower; GIL-bound at `W` = 100. **Decided 2026-12-14 (developer, ADR 0005 A10):** instead of vectorising `read()` across days (20–25 % at `W` = 100, nothing at 1500), `load_chunk` normalises every row once on the producer threads and a batch gathers its windows; bitwise the same; about 12–13× faster inline; at `W` = 1500, 4 threads 125 thousand samples/s, peak about 8.4 GB over a 2.5 GB base. **Open:** the thread count and the queue depth, set by the developer from a new benchmark run and the phase-6 timing. |
 
 ---
 

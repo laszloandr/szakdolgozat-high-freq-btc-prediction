@@ -212,9 +212,21 @@ class WindowDataset:                      # hft.datasets.windows
     def eval_points(self) -> Points: ...  # every valid point, time order (val, test, backtest)
     def train_points(self, epoch: int, *, shuffle: bool = True) -> Points: ...  # bench-data only
     def train_chunks(self, epoch: int) -> list[TrainChunk]: ...  # the training order (ADR 0005 A8)
-    def load_chunk(self, days: np.ndarray) -> ChunkData: ...     # a chunk's days in RAM, read-only
+    def load_chunk(self, days: np.ndarray, *, pool: Executor | None = None) -> ChunkData: ...
+                                          # a chunk's days in RAM, every row normalised once (A10)
     def files(self, k: int) -> dict[str, Path]: ...               # the files day k reads
     def read(self, day: np.ndarray, row: np.ndarray, data: ChunkData | None = None) -> Batch: ...
+                                          # memmaps: per window (reference); chunk: a gather, bitwise equal
+
+@dataclass(frozen=True)
+class ChunkData:        # read-only, shared by the threads; day days[i] holds rows start[i] … start[i+1]-1
+    days: np.ndarray    # int64, sorted day indices
+    start: np.ndarray   # int64 [len(days) + 1]
+    level: np.ndarray   # float32 [rows, 4·depth], normalised
+    aux: np.ndarray     # float32 [rows, K], normalised
+    y: np.ndarray       # the label cache's dtype [rows]
+    ts: np.ndarray      # int64 [rows]
+    valid: np.ndarray   # bool [rows]: valid decision point (D3)
 
 @dataclass(frozen=True)
 class TrainChunk:
@@ -308,12 +320,14 @@ The labels are `y.npy` int8 in the separate `labels/` cache, where `-1` means no
   disk-bound (`hft bench-data`, ADR 0005 Measured). Training therefore reads a seeded permutation of
   the train days in chunks of at most `train_chunk_days` (64) days, each read into RAM before use
   (`load_chunk`, past the page cache) and shuffled within (ADR 0005 A8, measured by
-  `hft bench-chunks`). Batches are prepared on a thread pool sharing the chunk and handed out in
+  `hft bench-chunks`). The load computes every row's model input once, so a batch only gathers its
+  windows (ADR 0005 A10; a row lies in about `W` / stride windows of an epoch). Batches are prepared on a thread pool sharing the chunk and handed out in
   order (`hft.datasets.producer`, ADR 0005 A9, measured by `hft bench-threads`). Training time per
   run is measured in phase 6 before E0 (ADR 0002 A20).
 - Building a dataset checks that the label cache belongs to the feature cache (`_stage.json`), has
   the same grid and, per day, the same number of points and first `ts`; it refuses the warm-up
-  split, and a zero level σ (ADR 0005 B4).
+  split, a zero level σ and a non-finite auxiliary σ (ADR 0005 B4, A10). A non-finite value inside
+  a valid window fails when its chunk is loaded or its batch read from the memmaps.
 
 ## Input representation
 

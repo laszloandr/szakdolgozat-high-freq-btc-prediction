@@ -14,8 +14,9 @@ This project follows the lightweight data science framework in `.claude/` (see `
 data path measured, the validity review passed; the chunked-shuffle measurement
 (`hft bench-chunks`, decision 31) is done, and training will read chunks of 64 preloaded days
 (decision 29 amended, ADR 0005 A8) on several threads (decision 32, A9); both are built and passed
-their validity review (ADR 0005 D); the thread measurement (`hft bench-threads`) is the developer's
-run.
+their validity review (ADR 0005 D); the thread measurement (run `20261214T163504Z-576a6f`) showed
+poor scaling, so a loaded chunk is normalised once per row and a batch only gathers its windows
+(A10, bitwise the same samples, about 12× faster); the thread benchmark is to be rerun.
 The root `*.py` and `*.ipynb` files are the original, defective pipeline. They are moved into
 `src/hft/` phase by phase (`docs/project/file-map.md`). Old metrics are invalid and are never used
 as targets or sanity checks.
@@ -185,7 +186,9 @@ Decided so far:
   a chunked shuffle of 64 days a chunk, preloaded into RAM, no prefetch (ADR 0005 A8); batch
   preparation on 1/2/4/8 threads benchmarked in phase 5, asynchronous preparation in the phase-6
   timing and the phase-7 trainer; vectorise `read()` first if threads scale poorly; no
-  free-threaded Python, no MPS preprocessing (32, ADR 0005 A9).
+  free-threaded Python, no MPS preprocessing (32, ADR 0005 A9);
+- on 2026-12-14: every row of a loaded chunk normalised once on the producer threads, a batch
+  gathering its windows, instead of vectorising `read()` across days (ADR 0005 A10).
 
 Still open:
 - the window of the ablation, `W` = 100 or 1500 (5 min), from the phase-6 timing; multi-scale input
