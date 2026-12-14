@@ -108,7 +108,7 @@ Az ablak tehát soha nem lép át adathiányon, segmenthatáron (Bybit-újraindu
 | Érvényes pontok aránya (train) | 99,97 % | 99,56 % |
 
 - A `W` config érték; a kód mindkettővel tesztelve van.
-- Az ablation `W`-jét a phase-6 időmérés után te döntöd el (decision 20).
+- Az ablation `W`-je 2026-12-14 óta 1500 (decision 20). Ez modellezési választás, nem architekturális: W változtatása se a cache-t, se a sorszintű előfeldolgozást nem érinti (ADR 0005 A10, F).
 - A célváltozó (10 perces horizont, 20 bps küszöb, 3 osztály) független a `W`-től: az egyik az előrejelzés távja, a másik a modell által látott múlt.
 
 ### 4.3 Batch-interfész
@@ -123,13 +123,13 @@ Batch(
 )
 ```
 
-`B = 1024`, `W = 100` és hat aux oszlop esetén: `level` `[1024, 100, 40]`, `aux` `[1024, 100, 6]`.
+`B = 1024`, `W = 1500` és hat aux oszlop esetén: `level` `[1024, 1500, 40]`, `aux` `[1024, 1500, 6]` (kb. 283 MB).
 
-A `read(day_idx, rows)` **batchenként** dolgozik, nem mintánként. Csak a batchben szereplő napokon megy végig egy ciklussal.
+A `read(day_idx, rows)` **batchenként** dolgozik, nem mintánként. A memmapből (referencia) a batch napjain megy végig, és minden minta ablakát normalizálja; egy betöltött chunkból csak kimásolja az ablakokat, mert a sorok már egyszer normalizálva vannak (A10). Mindkét út ugyanazt a sorfüggvényt (`_normalise_rows`) használja.
 
 Két esetben hibát dob:
 - ha nem érvényes döntési pontot kérnek tőle, mert különben egy hívó, amely maga állítja össze a sorokat, át tudna olvasni egy lyukon;
-- ha egy érvényes ablakban nem véges érték van.
+- ha egy érvényes ablakban nem véges érték van (a chunk útján már betöltéskor).
 
 ### 4.4 Ellenőrzések építéskor
 
@@ -616,6 +616,22 @@ Kritikus hiba nincs. A reviewer megerősítette:
 | S4 a `per_chunk_load_s` jelentése változott | az ADR rögzíti; az újramérés előtt commit |
 
 A reviewer tévedésből lefuttatta a valós adatos slow teszteket is (csak olvasás, ~17 s, mind zöld).
+
+## 18b. Felelősségi szétválasztás (2026-12-15, ADR 0005 F)
+
+> [!note] Elv
+> A `W` = 1500 modellezési választás és fő benchmark-eset, nem architekturális követelmény: W változtatása se a cache-t, se a sorszintű előfeldolgozást nem érintheti.
+
+| Komponens | Hol | Mitől függ |
+|---|---|---|
+| perzisztens tár | `features`, `labels` stage | grid, mélység, horizont, küszöb; W-től nem |
+| sorszintű előfeldolgozás | `_normalise_rows` (mindkét olvasási út ezt hívja) | `price`, `volume`, `aux`, `sigma_floor`, napi statisztika |
+| memóriabeli chunk | `load_chunk` → `ChunkData` | sorszintű tömbök; egyetlen W-függő mező a `valid` |
+| sampler | `_index`, `eval_points`, `train_chunks`, … | W, stride, chunkméret, seed, split |
+| batch-olvasó, producer | `_gather`, `producer.produce` | W (gyűjtés), batch, szálak, sor |
+| modell | 6–7. fázis | csak a `Batch` |
+
+Javítva: V1 egyetlen sorfüggvény a két útnak (eddig duplikált volt az összerakás); V2 kétlépéses betöltés (sorok, utána ablakok); V3 saját szakasz a kódban; V4 elavult docstringek. Kimenet bitre ugyanaz (12 golden digest). Új tesztek: három különböző W mellett a sortömbök bitre azonosak, csak a `valid` tér el; egy nap sorai ugyanazok egyedül, más napokkal és szálakon. A validity review PASS (70 368 referencia-olvasás régi és új kóddal, 0 eltérés); a három javaslata beépítve: az indexet használó ellenőrzés is a második lépésbe került.
 
 ## 19. Nyitott pontok
 
