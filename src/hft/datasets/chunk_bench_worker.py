@@ -90,10 +90,6 @@ class ChunkedDataset(WindowDataset):
             return held[k]
         return super()._day(k)
 
-    def files(self, k: int) -> dict[str, Path]:
-        """The files the dataset reads for day `k` (its memmaps' paths)."""
-        return {c: Path(a.filename) for c, a in super()._day(k).items()}
-
 
 class _Counter:
     """How many loaded chunks are alive at once (the prefetch holds at most two)."""

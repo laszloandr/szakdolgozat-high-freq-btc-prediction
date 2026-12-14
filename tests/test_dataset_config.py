@@ -25,6 +25,7 @@ def base() -> dict:
     data["dataset"] = {
         "window": 100,
         "train_stride": 5,
+        "train_chunk_days": 2,  # four smoke train days -> two chunks (bench_threads reads 2)
         "price": "raw",
         "volume": "raw",
         "aux": [],
@@ -63,6 +64,7 @@ def test_valid_dataset_and_bench_sections(tmp_path):
         ("volume", "sqrt", "volume"),
         ("window", 0, "window"),
         ("train_stride", 0, "train_stride"),
+        ("train_chunk_days", 0, "train_chunk_days"),
         ("aux", ["update_count"], "diagnostic"),
         ("aux", ["book_age_ms"], "diagnostic"),
         ("aux", ["obi_l1", "obi_l1"], "duplicate"),
@@ -74,6 +76,14 @@ def test_invalid_dataset_values_fail_before_any_work(tmp_path, key, value, match
     data = base()
     data["dataset"][key] = value
     with pytest.raises(ConfigError, match=match):
+        load(tmp_path, data)
+
+
+def test_the_chunk_size_is_required(tmp_path):
+    # ADR 0005 A8: the chunk size is the developer's value, never a code default
+    data = base()
+    data["dataset"].pop("train_chunk_days")
+    with pytest.raises(ConfigError, match="train_chunk_days"):
         load(tmp_path, data)
 
 
@@ -159,6 +169,7 @@ def test_real_and_smoke_configs_hold_the_decided_dataset_values(tmp_path, monkey
         assert cfg.dataset.train_stride == 5, name
     real = load_config(REPO / "configs" / "bybit-spot-btcusdt.yaml")
     assert real.dataset.window == 100
+    assert real.dataset.train_chunk_days == 64  # ADR 0005 A8
     assert (real.dataset.price, real.dataset.volume, real.dataset.aux) == ("raw", "raw", ())
     assert real.bench_data.windows == (100, 1500)
     assert real.bench_data.batch_sizes == (256, 1024)

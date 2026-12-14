@@ -255,7 +255,7 @@ def test_bench_chunks_records_every_setting(built):
     assert res.status == "succeeded"
     manifest = json.loads((res.run_dir / "manifest.json").read_text())
     assert manifest["kind"] == "bench"
-    assert set(manifest["partitions_read"]) == {"train"}  # data-separation.md
+    assert set(manifest["partitions_read"]) == {"train", "warmup"}  # data-separation.md
     metrics = json.loads((res.run_dir / "metrics.json").read_text())
     assert metrics["kind"] == "bench_chunks" and metrics["data_path_only"] is True
     settings = metrics["settings"]

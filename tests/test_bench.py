@@ -48,7 +48,7 @@ def test_bench_records_every_setting_as_a_tracked_run(built):
     assert res.status == "succeeded"
     manifest = json.loads((res.run_dir / "manifest.json").read_text())
     assert manifest["kind"] == "bench"
-    assert set(manifest["partitions_read"]) == {"train", "val"}  # data-separation.md
+    assert set(manifest["partitions_read"]) == {"train", "warmup", "val"}  # data-separation.md
     assert {i["stage"] for i in manifest["inputs"]} == {"features", "labels"}
     assert set(manifest["floor_bound"]) == {
         "raw/raw/none",

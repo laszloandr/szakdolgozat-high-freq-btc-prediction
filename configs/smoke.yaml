@@ -40,6 +40,7 @@ labels:                         # short, so that the two-minute synthetic days h
 dataset:                        # the real values, except that nothing here is a result
   window: 100
   train_stride: 5
+  train_chunk_days: 2           # four synthetic train days -> two chunks
   price: raw
   volume: raw
   aux: []
@@ -75,3 +76,17 @@ bench_chunks:                   # tiny: four synthetic train days
     - {price: bps, volume: log1p,
        aux: [mid_return, obi_l1, obi_l10, net_ofi, absolute_ofi_sum, net_ofi_deep]}
   memory_budget_gb: 8
+
+bench_threads:                  # tiny: four synthetic train days in two chunks
+  split: train
+  window: 20
+  batch_size: 8
+  threads: [1, 2]
+  inline_reference: true
+  queue_depth: 3
+  chunks: 2
+  repetitions: 2
+  inputs:
+    - {price: raw, volume: raw, aux: []}
+    - {price: bps, volume: log1p,
+       aux: [mid_return, obi_l1, obi_l10, net_ofi, absolute_ofi_sum, net_ofi_deep]}

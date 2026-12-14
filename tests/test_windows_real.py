@@ -76,3 +76,21 @@ def test_batch_equals_a_direct_computation_on_a_real_day(ds, day):
         x = zscore(aux_column(arrays, c), stats[f"aux:{c}"], level=False, floor=spec.sigma_floor[c])
         for i, j in enumerate(rows):
             assert np.array_equal(batch.aux[i, :, c_i], x[0][j - w + 1 : j + 1].astype(np.float32))
+
+
+def test_the_real_epoch_has_eight_even_chunks_holding_every_training_point(ds):
+    # ADR 0005 A8: 452 train days in chunks of at most 64 days -> 4 x 57 and 4 x 56
+    chunks = ds.train_chunks(0)
+    assert len(ds.days) == 452
+    assert sorted(len(c.days) for c in chunks) == [56] * 4 + [57] * 4
+    assert sum(len(c.rows) for c in chunks) == len(ds.train_points(0, shuffle=False)[1])
+
+
+def test_a_real_batch_from_a_loaded_chunk_equals_the_memmap_batch(ds):
+    chunk = ds.train_chunks(0)[0]
+    small = chunk.days[:2]  # two days are enough to compare; a whole chunk is about 5 GB
+    keep = np.isin(chunk.day_idx, small)
+    d, r = chunk.day_idx[keep][:1024], chunk.rows[keep][:1024]
+    a, b = ds.read(d, r, data=ds.load_chunk(small)), ds.read(d, r)
+    for name in ("level", "aux", "y", "ts", "day"):
+        assert getattr(a, name).tobytes() == getattr(b, name).tobytes(), name

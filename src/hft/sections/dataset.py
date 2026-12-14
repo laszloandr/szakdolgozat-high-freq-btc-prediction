@@ -2,6 +2,9 @@
 
 - `window`: `W`, grid steps of input history (decision 7: 100; decision 20 open: 100 or 1500).
 - `train_stride`: decision points used per training epoch (decision 7 and 19).
+- `train_chunk_days`: the largest chunk of train days read into RAM together and shuffled within
+  (decision 29 as amended, ADR 0005 A8: 64); an epoch's days are split into ceil(n / this) chunks
+  as evenly as possible.
 - `price`, `volume`, `aux`: the experiment's input configuration (ADR 0002 B5–B7, B10); `aux` is a
   subset of the model auxiliary columns in schema order, `()` is the original DeepLOB.
 - `sigma_floor`: the σ floor of every model auxiliary column in its own unit (decision 15, ADR 0002
@@ -36,6 +39,7 @@ def check_input(price: str, volume: str, aux: tuple[str, ...]) -> None:
 class DatasetConfig(Section):
     window: int = Field(ge=1)
     train_stride: int = Field(ge=1)
+    train_chunk_days: int = Field(ge=1)
     price: str
     volume: str
     aux: tuple[str, ...] = ()

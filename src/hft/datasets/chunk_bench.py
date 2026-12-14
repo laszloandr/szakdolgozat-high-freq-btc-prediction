@@ -32,7 +32,7 @@ from typing import Any
 
 from hft.config import BenchInput, Config, DatasetConfig, to_plain
 from hft.datasets import probes
-from hft.datasets.bench import cache_dirs, hardware, input_name
+from hft.datasets.bench import WARMUP_READ, cache_dirs, hardware, input_name
 from hft.datasets.chunk_bench_worker import chunk_day_plan
 from hft.datasets.splits import Split, days
 from hft.features.represent import STORED_AUX
@@ -82,13 +82,16 @@ def run_chunk_bench(
         argv=argv,
         extra={
             "floor_bound": {},
-            "partitions_read": {"train": "cache values and labels: the measurement"},
+            "partitions_read": {
+                "train": "cache values and labels: the measurement",
+                "warmup": WARMUP_READ,
+            },
         },
     )
     run.record["inputs"] = [{"stage": n, "key": p.name} for n, p in dirs.items()]
     log, started, status = run.log, time.monotonic(), "aborted"
     settings: list[dict[str, Any]] = []
-    system_start = _system_state()
+    system_start = system_state()
     try:
         n = 0
         for rep in range(b.repetitions):
@@ -142,7 +145,7 @@ def run_chunk_bench(
                             "chunks": b.chunks,
                             "batch_size": b.batch_size,
                         }
-                        result, system = _measure_in_subprocess(
+                        result, system = measure_in_subprocess(
                             run.run_dir / "settings" / f"{n:03d}", request
                         )
                         run.record["floor_bound"][input_name(inp)] = result.pop("floor_bound")
@@ -187,7 +190,7 @@ def _head(n, rep, chunk_days, inp: BenchInput, strategy, b, chunk_bytes) -> dict
     }
 
 
-def _system_state() -> dict[str, Any]:
+def system_state() -> dict[str, Any]:
     return {
         "pressure_level": probes.pressure_level(),
         "swap_used_bytes": probes.swap_used(),
@@ -197,16 +200,19 @@ def _system_state() -> dict[str, Any]:
     }
 
 
-def _measure_in_subprocess(where: Path, request: dict[str, Any]) -> tuple[dict, dict]:
-    """One setting in a fresh interpreter, sampled from here while it runs."""
+def measure_in_subprocess(
+    where: Path, request: dict[str, Any], module: str = "hft.datasets.chunk_bench_worker"
+) -> tuple[dict, dict]:
+    """One setting in a fresh interpreter (`python -m module request result`), sampled from here
+    while it runs."""
     where.mkdir(parents=True)
     req, out, log_path = where / "request.json", where / "result.json", where / "worker.log"
     write_json(req, request)
-    before = _system_state()
+    before = system_state()
     samples = []
     with open(log_path, "w") as log:
         proc = subprocess.Popen(
-            [sys.executable, "-m", "hft.datasets.chunk_bench_worker", str(req), str(out)],
+            [sys.executable, "-m", module, str(req), str(out)],
             stdout=log,
             stderr=subprocess.STDOUT,
         )
@@ -228,15 +234,15 @@ def _measure_in_subprocess(where: Path, request: dict[str, Any]) -> tuple[dict, 
                 break
             except subprocess.TimeoutExpired:
                 continue
-    after = _system_state()
+    after = system_state()
     if proc.returncode != 0:
         raise RuntimeError(f"setting {where.name} failed:\n{log_path.read_text()[-4000:]}")
     log_path.unlink()  # empty on success; kept only when a setting fails
     write_json(where / "monitor.json", {"sample_s": SAMPLE_S, "samples": samples})
-    return json.loads(out.read_text()), _system_summary(before, after, samples)
+    return json.loads(out.read_text()), system_summary(before, after, samples)
 
 
-def _system_summary(before: dict, after: dict, samples: list[dict]) -> dict[str, Any]:
+def system_summary(before: dict, after: dict, samples: list[dict]) -> dict[str, Any]:
     def known(key: str) -> list[int]:
         return [s[key] for s in samples if s[key] is not None]
 

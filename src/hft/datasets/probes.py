@@ -13,12 +13,10 @@ measurement still runs and the record says what is missing.
 - `resident_fraction`, `evict`: how much of a file sits in the page cache (`mincore`), and its
   removal from there (`msync(MS_INVALIDATE)` over a fresh read-only mapping), so that each setting
   starts cold without root rights.
-- `read_npy`: an `.npy` file read into RAM with the page cache bypassed (`F_NOCACHE`), so the
-  explicit copy is the only one held.
+- `read_npy`: re-exported from `hft.datasets.npy`, where the training data path uses it too.
 """
 
 import ctypes
-import fcntl
 import mmap
 import os
 import re
@@ -29,10 +27,24 @@ from typing import Any
 
 import numpy as np
 
+from hft.datasets.npy import read_npy
+
 DARWIN = sys.platform == "darwin"
 _libc = ctypes.CDLL(None, use_errno=True) if DARWIN else None
 _RUSAGE_INFO_V4 = 4
 _MS_INVALIDATE = 0x0002
+__all__ = [
+    "PRESSURE_LEVELS",
+    "disk_bytes_read",
+    "evict",
+    "free_bytes",
+    "pressure_level",
+    "proc_rusage",
+    "read_npy",
+    "resident_fraction",
+    "swap_used",
+    "vm_counters",
+]
 PRESSURE_LEVELS = {1: "normal", 2: "warning", 4: "critical"}
 
 
@@ -197,26 +209,3 @@ def evict(path: Path) -> None:
             raise OSError(ctypes.get_errno(), f"msync {path}")
 
     _with_mapping(Path(path), invalidate)
-
-
-def read_npy(path: Path) -> np.ndarray:
-    """The array of an `.npy` file, read into RAM past the page cache (`F_NOCACHE` on macOS)."""
-    with open(path, "rb", buffering=0) as f:
-        if DARWIN:
-            fcntl.fcntl(f.fileno(), fcntl.F_NOCACHE, 1)
-        version = np.lib.format.read_magic(f)
-        if version == (1, 0):
-            shape, fortran, dtype = np.lib.format.read_array_header_1_0(f)
-        else:
-            shape, fortran, dtype = np.lib.format.read_array_header_2_0(f)
-        if dtype.hasobject or (fortran and len(shape) > 1):
-            raise ValueError(f"{path}: only plain C-ordered arrays are read")
-        out = np.empty(shape, dtype)
-        view = memoryview(out.reshape(-1)).cast("B")
-        done = 0
-        while done < len(view):
-            n = f.readinto(view[done:])
-            if not n:
-                raise ValueError(f"{path}: the file ends before its array does")
-            done += n
-    return out

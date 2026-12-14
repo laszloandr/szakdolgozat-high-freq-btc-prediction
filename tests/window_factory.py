@@ -69,6 +69,7 @@ def config(
     horizon_s: float = 1.0,
     seed: int = 0,
     floors: dict[str, float] | None = None,
+    chunk_days: int = 2,
 ) -> Config:
     return Config(
         run=RunConfig(name="t", seed=seed, data_root=root, device="cpu"),
@@ -93,6 +94,7 @@ def config(
         dataset=DatasetConfig(
             window=window,
             train_stride=stride,
+            train_chunk_days=chunk_days,
             price=price,
             volume=volume,
             aux=aux,

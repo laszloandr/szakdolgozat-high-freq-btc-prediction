@@ -36,6 +36,10 @@ from hft.runner import RunnerError, RunResult
 from hft.runner.cache import stage_key, stage_output
 from hft.runner.record import finish_run, start_run, write_json
 
+# The first train days are z-scored with the statistics of the warm-up days before them (D1);
+# causal statistics, not samples, but a partition the run reads (data-separation.md).
+WARMUP_READ = "per-day statistics only: the causal z-score of the first train days (D-5 … D-1)"
+
 
 def cache_dirs(cfg: Config) -> dict[str, Path]:
     """The feature and label cache directories of this configuration (the pipeline's keys)."""
@@ -104,6 +108,7 @@ def run_bench(
             # data-separation.md: what each partition contributed
             "partitions_read": {
                 "train": "cache values and labels: the measurement",
+                "warmup": WARMUP_READ,
                 "val": "block ids and label existence only: the number of val decision points "
                 "for the val-pass estimate; val statistics are loaded and checked by the dataset, "
                 "but no value, class or statistic is used or recorded",

@@ -21,6 +21,7 @@ from pydantic import BaseModel, ValidationError, model_validator
 from hft.sections.base import Section
 from hft.sections.bench_chunks import BenchChunksConfig
 from hft.sections.bench_data import BenchDataConfig, BenchInput
+from hft.sections.bench_threads import BenchThreadsConfig
 from hft.sections.dataset import DatasetConfig
 from hft.sections.feature_report import FeatureReportConfig
 from hft.sections.features import FeaturesConfig
@@ -34,6 +35,7 @@ __all__ = [
     "BenchChunksConfig",
     "BenchDataConfig",
     "BenchInput",
+    "BenchThreadsConfig",
     "ChecksConfig",
     "Config",
     "ConfigError",
@@ -71,6 +73,7 @@ class Config(Section):
     dataset: DatasetConfig | None = None
     bench_data: BenchDataConfig | None = None
     bench_chunks: BenchChunksConfig | None = None
+    bench_threads: BenchThreadsConfig | None = None
 
     @model_validator(mode="after")
     def _cross_sections(self) -> Self:
@@ -102,7 +105,7 @@ class Config(Section):
     def _check_dataset(self) -> None:
         """The dataset reads the feature and label caches of these sections, and its windows,
         horizons and strides must fit inside the embargo (D4; evaluation-protocol.md)."""
-        for bench in ("bench_data", "bench_chunks"):
+        for bench in ("bench_data", "bench_chunks", "bench_threads"):
             if getattr(self, bench) is not None and self.dataset is None:
                 raise ValueError(f"{bench} needs the dataset section")
         d = self.dataset
@@ -126,6 +129,15 @@ class Config(Section):
                 raise ValueError(
                     f"bench_chunks needs {max(b.chunk_days)} x {b.chunks} distinct train days; "
                     f"the train split has {train_days}"
+                )
+        t = self.bench_threads
+        if t is not None:
+            train_days = (self.splits.train[1] - self.splits.train[0]).days + 1
+            per_epoch = -(-train_days // d.train_chunk_days)
+            if t.chunks > per_epoch:
+                raise ValueError(
+                    f"bench_threads reads {t.chunks} chunks of an epoch; {train_days} train days "
+                    f"in chunks of at most {d.train_chunk_days} days give {per_epoch}"
                 )
 
 

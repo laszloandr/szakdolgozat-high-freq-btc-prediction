@@ -14,8 +14,14 @@ too, for `mid_return`; the edge rule puts it in the same block (decision 22).
 - `eval_points`: every valid point, in time order (val, test, the backtest).
 - `train_points(epoch)`: the points whose grid position since midnight is `offset(epoch)` modulo
   `train_stride`. The offsets of each cycle of `train_stride` epochs are a permutation drawn from
-  (run seed, cycle), so a cycle uses every valid point exactly once. The order is shuffled from
-  (run seed, epoch).
+  (run seed, cycle), so a cycle uses every valid point exactly once. With `shuffle` the order is
+  one global shuffle from (run seed, epoch); training does not use it (ADR 0005 A8), the
+  data-path measurement of A6 does.
+- `train_chunks(epoch)`: the training order (decision 29 as amended, ADR 0005 A8). The train days
+  are permuted from (run seed, epoch) and split into ceil(n / `train_chunk_days`) chunks as evenly
+  as possible; each chunk holds the epoch's points of its days (the same points as
+  `train_points(epoch)`), shuffled from (run seed, epoch, chunk). `load_chunk` reads a chunk's
+  days into RAM and `read(..., data=chunk)` serves the batches from there.
 
 **Reading** (decision 23). `read` gathers each sample's rows from the day's memmaps, applies the
 configured price and volume representation and auxiliary columns with the same functions that
@@ -36,6 +42,7 @@ from pathlib import Path
 import numpy as np
 
 from hft.config import Config, DatasetConfig
+from hft.datasets.npy import read_npy
 from hft.datasets.splits import Split, days
 from hft.features.normalize import Moments, ZeroSigmaError, stats_for, zscore
 from hft.features.represent import STORED_AUX, aux_column, level_block
@@ -59,6 +66,25 @@ class Batch:
 
 
 Points = tuple[np.ndarray, np.ndarray]  # (day index int32, row int64)
+ChunkData = dict[int, dict[str, np.ndarray]]  # day index -> its columns in RAM
+
+
+@dataclass(frozen=True)
+class TrainChunk:
+    """One chunk of a training epoch: its days and its points in their shuffled order."""
+
+    days: np.ndarray  # sorted day indices into WindowDataset.days
+    day_idx: np.ndarray  # int32 [samples]
+    rows: np.ndarray  # int64 [samples]
+
+
+def chunk_plan(n_days: int, chunk_days: int, seed: int, epoch: int) -> list[np.ndarray]:
+    """The epoch's chunks of day indices: a permutation of `0 … n_days-1` from (seed, epoch),
+    split into ceil(n_days / chunk_days) chunks as evenly as possible (ADR 0005 A8), each sorted."""
+    if n_days < 1 or chunk_days < 1:
+        raise ValueError(f"cannot split {n_days} days into chunks of at most {chunk_days}")
+    order = np.random.default_rng(np.random.SeedSequence([seed, 4, epoch])).permutation(n_days)
+    return [np.sort(c) for c in np.array_split(order, -(-n_days // chunk_days))]
 
 
 def _read_json(path: Path) -> dict:
@@ -93,6 +119,7 @@ class WindowDataset:
         self.spec = spec
         self.window = spec.window
         self.stride = spec.train_stride
+        self.chunk_days = spec.train_chunk_days
         self.seed = cfg.run.seed
         self._horizon_s, self._threshold_bps = cfg.labels.horizon_s, cfg.labels.threshold_bps
         self.feature_dir = Path(feature_dir)
@@ -116,15 +143,18 @@ class WindowDataset:
 
     # --- construction --------------------------------------------------------------------
 
+    def files(self, k: int) -> dict[str, Path]:
+        """The files of day `k` this dataset reads: its cache columns and its labels."""
+        day = f"date={self.days[k]:%Y-%m-%d}"
+        names = ["ts", "block", "price", "size"] + [c for c in self.spec.aux if c in STORED_AUX]
+        paths = {c: self.feature_dir / day / f"{c}.npy" for c in names}
+        paths["y"] = self.label_dir / day / "y.npy"
+        return paths
+
     def _day(self, k: int) -> dict[str, np.ndarray]:
         """Day `k`'s cache columns as read-only memmaps, opened once."""
         if k not in self._arrays:
-            day = self.days[k]
-            fdir = self.feature_dir / f"date={day:%Y-%m-%d}"
-            names = ["ts", "block", "price", "size"] + [c for c in self.spec.aux if c in STORED_AUX]
-            arrays = {c: np.load(fdir / f"{c}.npy", mmap_mode="r") for c in names}
-            arrays["y"] = np.load(self.label_dir / f"date={day:%Y-%m-%d}" / "y.npy", mmap_mode="r")
-            self._arrays[k] = arrays
+            self._arrays[k] = {c: np.load(p, mmap_mode="r") for c, p in self.files(k).items()}
         return self._arrays[k]
 
     def _check_labels(self, feature_meta: dict) -> None:
@@ -225,18 +255,51 @@ class WindowDataset:
         rng = np.random.default_rng(np.random.SeedSequence([self.seed, 0, cycle]))
         return int(rng.permutation(self.stride)[position])
 
-    def train_points(self, epoch: int, *, shuffle: bool = True) -> Points:
-        """The epoch's training decision points; shuffled from (seed, epoch), or in time order."""
+    def _epoch_keep(self, epoch: int) -> list[np.ndarray]:
+        """Per day, which valid points the epoch's offset selects."""
         if self.split is not Split.TRAIN:
             raise DatasetError("strided training points exist only on the train split")
         offset = self.train_offset(epoch)
-        keep = [(self._first_pos[k] + r) % self.stride == offset for k, r in enumerate(self._rows)]
-        d, r = self._concat(keep)
+        return [(self._first_pos[k] + r) % self.stride == offset for k, r in enumerate(self._rows)]
+
+    def train_points(self, epoch: int, *, shuffle: bool = True) -> Points:
+        """The epoch's training decision points; shuffled from (seed, epoch), or in time order."""
+        d, r = self._concat(self._epoch_keep(epoch))
         if shuffle:
             rng = np.random.default_rng(np.random.SeedSequence([self.seed, 1, epoch]))
             order = rng.permutation(len(r))
             d, r = d[order], r[order]
         return d, r
+
+    def train_chunks(self, epoch: int) -> list[TrainChunk]:
+        """The epoch's training order in chunks of days (ADR 0005 A8)."""
+        keep = self._epoch_keep(epoch)
+        out = []
+        plan = chunk_plan(len(self.days), self.chunk_days, self.seed, epoch)
+        for c, members in enumerate(plan):
+            ks = members.tolist()
+            d = np.concatenate([np.full(int(keep[k].sum()), k, np.int32) for k in ks])
+            r = np.concatenate([self._rows[k][keep[k]] for k in ks])
+            rng = np.random.default_rng(np.random.SeedSequence([self.seed, 5, epoch, c]))
+            order = rng.permutation(len(r))
+            out.append(TrainChunk(days=members, day_idx=d[order], rows=r[order]))
+        return out
+
+    def load_chunk(self, members: np.ndarray) -> ChunkData:
+        """The given days' columns read into RAM, past the page cache (ADR 0005 A8)."""
+        ks = np.asarray(members).tolist()
+        if any(k < 0 or k >= len(self.days) for k in ks):
+            raise DatasetError(f"a day index lies outside 0 … {len(self.days) - 1}")
+        out: ChunkData = {}
+        for k in ks:
+            cols = {c: read_npy(p) for c, p in self.files(k).items()}
+            ts = self._day(k)["ts"]  # the memmap the index was built from
+            if len(cols["ts"]) != len(ts) or (len(ts) and cols["ts"][0] != ts[0]):
+                raise DatasetError(f"{self.days[k]}: the cache files changed since the index")
+            for a in cols.values():
+                a.flags.writeable = False  # shared by the reading threads, like the memmaps
+            out[k] = cols
+        return out
 
     def _concat(self, keep: list[np.ndarray]) -> Points:
         d = [np.full(int(m.sum()), k, np.int32) for k, m in enumerate(keep)]
@@ -247,8 +310,9 @@ class WindowDataset:
 
     # --- reading -------------------------------------------------------------------------
 
-    def read(self, day_idx: np.ndarray, rows: np.ndarray) -> Batch:
-        """The samples at the given points, in the given order."""
+    def read(self, day_idx: np.ndarray, rows: np.ndarray, data: ChunkData | None = None) -> Batch:
+        """The samples at the given points, in the given order; from `data` (a loaded chunk) when
+        given, else from the memmaps. Reads no state that changes, so threads may share it."""
         day_idx = np.asarray(day_idx, np.int32)
         rows = np.asarray(rows, np.int64)
         if len(day_idx) != len(rows):
@@ -260,10 +324,16 @@ class WindowDataset:
         aux = np.empty((b, w, k_aux), np.float32)
         y = np.empty(b, np.int64)
         ts = np.empty(b, np.int64)
-        for k in np.unique(day_idx):
+        for k in np.unique(day_idx).tolist():
+            if data is None:
+                arrays = self._day(k)
+            elif k in data:
+                arrays = data[k]
+            else:
+                raise DatasetError(f"{self.days[k]} is not in the loaded chunk")
             sel = np.flatnonzero(day_idx == k)
-            level[sel], aux[sel], y[sel], ts[sel] = self._read_day(int(k), rows[sel])
-        return Batch(level=level, aux=aux, y=y, ts=ts, day=day_idx)
+            level[sel], aux[sel], y[sel], ts[sel] = self._read_day(k, rows[sel], arrays)
+        return Batch(level=level, aux=aux, y=y, ts=ts, day=day_idx.copy())  # not a view
 
     def batches(self, points: Points, batch_size: int) -> Iterator[Batch]:
         """Consecutive batches of the given points, in their order."""
@@ -272,9 +342,9 @@ class WindowDataset:
             yield self.read(d[start : start + batch_size], r[start : start + batch_size])
 
     def _read_day(
-        self, k: int, rows: np.ndarray
+        self, k: int, rows: np.ndarray, arrays: dict[str, np.ndarray]
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        arrays, stats, spec = self._day(k), self._stats[k], self.spec
+        stats, spec = self._stats[k], self.spec
         b, w = len(rows), self.window
         valid = self._rows[k]
         at = np.searchsorted(valid, rows)
