@@ -514,7 +514,8 @@ of the chunk's rows, on the pool when there is one, so it is not comparable with
   50 minutes before; a val pass (25.3 million points) would take about 9.5 minutes inline instead
   of 1.8 hours. Each run measures 2–12 s, so single numbers carry noise of perhaps 10–20 %; the
   drop at 8 threads for `W` = 1500 is not explained yet (memory bandwidth at 283 MB a batch is
-  likely, not shown) and wants the tracked rerun.
+  likely, not shown) and wants the tracked rerun. The tracked rerun below reaches 203 thousand
+  samples/s on 8 threads; the drop here was the noise of a short probe.
 - **Memory.** The load alone (two batches) peaked 5.58, 5.58, 6.66 and 7.66 GB over the base on
   0, 1, 4 and 8 threads: the chunk's 4.8 GB plus about 0.5 GB of float64 temporaries per thread
   computing a day. The batches add the rest: up to 1.7 GB on 4 threads and 3.3 GB on 8 at
@@ -523,6 +524,60 @@ of the chunk's rows, on the pool when there is one, so it is not comparable with
   batches waiting; with the model as consumer (phase 6) up to `queue_depth` batches of 283 MB wait.
   The code before A10 held the raw chunk: 6.6–7.4 GB with its base.
 - **Equality.** All 12 golden digests equal (A10).
+
+## Thread measurement after A10 (2026-12-15, run `20261214T232441Z-b26595`)
+
+`hft bench-threads` on the committed code after A10 and section F (`32b7a28`, clean tree): A9's
+settings at the decided window, `W` = 1500, `B` = 1024, `queue_depth` 16, two chunks of epoch 0, 1
+and 2 per setting (2 × 57 days, 9,726,196 samples), 30 settings, all succeeded, 51 minutes. Within
+a repetition and input every setting read the same samples in the same order (`order_sha256`).
+"Load" is `per_chunk_load_s`: reading a chunk's days and normalising their rows (A10), on the pool
+when there is one; "switch" is the consumer's wait for a chunk's first batch. "Batch p99" is the
+time one `read` took on its thread, not the consumer's wait. "Epoch" is the data path of a train
+epoch (38,546,602 samples), loads included. Ranges over the three repetitions:
+
+| Input | Threads | Samples/s | Speed-up vs 1 thread | Efficiency | Cores | Batch p99 (ms) | Epoch (min) | Load (s) | Footprint (GB) | Pressure |
+|---|---|---|---|---|---|---|---|---|---|---|
+| E0 | inline | 84,712–85,838 | 0.99–1.01 | – | 0.98 | 12–13 | 7.5–7.6 | 3.2–3.9 | 7.5–7.6 | normal |
+| E0 | 1 | 85,203–85,780 | 1 | 1 | 0.98 | 12 | 7.5 | 3.2–4.1 | 7.5–7.6 | normal |
+| E0 | 2 | 160,725–167,787 | 1.89–1.97 | 0.94–0.98 | 1.94–1.95 | 12–13 | 3.8–4.0 | 1.8–3.1 | 8.4–8.9 | normal |
+| E0 | 4 | 245,768–247,412 | 2.87–2.90 | 0.72–0.73 | 3.81–3.83 | 17–20 | 2.6 | 1.4–2.6 | 10.0–11.1 | warning 0.8 s in 1 of 3 |
+| E0 | 8 | 237,688–250,266 | 2.79–2.92 | 0.35–0.36 | 6.99–7.22 | 43–94 | 2.6–2.7 | 1.4–2.8 | 13.4–13.7 | warning 0.8–2.2 s in 3 of 3 |
+| max | inline | 48,745–48,973 | 1.00–1.01 | – | 0.99 | 21 | 13.1–13.2 | 6.4–7.2 | 8.2–8.3 | normal |
+| max | 1 | 48,477–48,902 | 1 | 1 | 0.99 | 21 | 13.1–13.3 | 6.3–7.3 | 8.2–8.3 | normal |
+| max | 2 | 94,148–95,359 | 1.94–1.95 | 0.97–0.98 | 1.95 | 21–22 | 6.7–6.8 | 4.0–5.0 | 9.2–9.4 | normal |
+| max | 4 | 157,450–159,487 | 3.23–3.26 | 0.81–0.82 | 3.84–3.88 | 27–32 | 4.0–4.1 | 2.5–3.0 | 10.8–11.8 | warning 0.5 s in 1 of 3 |
+| max | 8 | 202,194–203,408 | 4.16–4.17 | 0.52 | 7.21–7.27 | 46–74 | 3.2 | 2.1–3.8 | 13.8–14.2 | warning 1.5–3.2 s in 3 of 3 |
+
+Readings:
+- **The threads scale now.** Two threads are almost free (efficiency 0.94–0.98), four give 2.9×
+  (E0) and 3.2× (six aux). Eight add 28 % for the six-aux input and nothing for E0, and every
+  thread's `read` slows down as threads are added (six aux, p50 19 → 23 → 34 ms on 1, 4 and 8):
+  the gather copies 283 MB a batch, so memory bandwidth is the likely limit (not shown). The
+  machine has 8 performance and 4 efficiency cores, and 8 workers share them with the consumer.
+- **Repetitions** on other days agree within 1 % (E0 on 2 threads within 4 %).
+- **Against the code before A10**, at `W` = 1500 on one thread 3.8 → 48.8 thousand samples/s for
+  the six-aux input (the probe of the thread measurement above, `W` = 100 is not comparable); a
+  train epoch's data path takes 13 minutes inline and 4 minutes on 4 threads instead of about
+  2.8 hours and 50 minutes.
+- **Chunk switches.** Without prefetch (A8) the consumer waits for each load: 6.3–7.3 s inline and
+  2.5–3.1 s on 4 threads for the six-aux input, about 54 s and 22 s over the epoch's eight chunks.
+- **Memory.** The footprint grows by about 0.5–0.9 GB a thread: 8.2 GB inline, 11.8 GB at most on 4
+  threads, 14.2 GB on 8 (six aux). Memory pressure stayed normal on 0–2 threads; it reached
+  warning for 0.5–0.8 s in 2 of the 6 four-thread settings and for 0.8–3.2 s in all 6 eight-thread
+  settings. Swap grew once, by 243 MB, on 8 threads (E0, repetition 1); never on 0–4 threads. Other
+  applications were open (2.0 GB of swap in use and 4.8 GB free at the start).
+- **Not measured here: a slow consumer.** The benchmark's consumer drops each batch at once, so
+  few finished batches wait. With the model as consumer (phase 6) up to `queue_depth` batches
+  wait, 283 MB each for the six-aux input at `W` = 1500: 4.5 GB at depth 16, 2.3 GB at 8, 1.4 GB
+  at 5. A queue cannot hide a chunk switch, since a chunk is dropped once its last batch is handed
+  out and only then is the next loaded (A8); the depth only covers the jitter between a model step
+  and a batch, and the batch times above vary little (p99 within 1.5× of p50 up to 4 threads).
+- **What decision 32 still needs.** Whether the data path keeps up with the model, and how the two
+  share cores and memory bandwidth (unified memory with MPS), comes from the phase-6 timing.
+  Proposal to the developer: 4 threads and `queue_depth` 8 as phase 6's starting values; 2 threads
+  if the model consumes less than about 90 thousand samples/s; 8 threads rejected (little or no
+  gain, memory pressure in every setting, one swap growth, p99 up to 94 ms).
 
 ## C. Validity review (2026-12-13)
 
@@ -640,4 +695,5 @@ test. After them: 512 fast and 10 slow tests, the smoke run and the smoke `hft b
   the phase-7 trainer; neither changes a cache key.
 - A10 changes what a loaded chunk holds and how a batch is read from it, with bitwise the same
   samples; no cache key, sampling rule or order changes. The thread and queue-depth decisions
-  (32) take the post-A10 measurements; the thread benchmark is rerun.
+  (32) take the post-A10 measurements: the thread benchmark was rerun at `W` = 1500 (run
+  `20261214T232441Z-b26595`); the phase-6 timing completes them.

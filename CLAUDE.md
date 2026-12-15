@@ -16,7 +16,9 @@ data path measured, the validity review passed; the chunked-shuffle measurement
 (decision 29 amended, ADR 0005 A8) on several threads (decision 32, A9); both are built and passed
 their validity review (ADR 0005 D); the thread measurement (run `20261214T163504Z-576a6f`) showed
 poor scaling, so a loaded chunk is normalised once per row and a batch only gathers its windows
-(A10, bitwise the same samples, about 12× faster); the thread benchmark is to be rerun.
+(A10, bitwise the same samples, about 12× faster); the rerun at `W` = 1500 (run
+`20261214T232441Z-b26595`) shows the threads scaling (4 threads about 3×, 8 little more); the
+thread count and queue depth follow the phase-6 timing.
 The root `*.py` and `*.ipynb` files are the original, defective pipeline. They are moved into
 `src/hft/` phase by phase (`docs/project/file-map.md`). Old metrics are invalid and are never used
 as targets or sanity checks.
