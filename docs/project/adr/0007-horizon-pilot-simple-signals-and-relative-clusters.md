@@ -40,9 +40,12 @@
 4. **The question, fixed before the run, per horizon:** does DeepLOB order the direction within a day
    better than **every one** of the five? The metric is the direction AUC of the moves within a day,
    averaged over the days; the verdict is ADR 0006 A6's with D's W1. Requiring all five makes a yes
-   harder with every baseline added. Asked at six horizons, the question can be answered yes once by
-   chance, so **a yes counts only next to another yes** (approved by the developer on
-   2026-12-15 after the review, D W3, before any result). A no is *not shown*, never *no better*.
+   harder with every baseline added. **Every horizon is judged on its own.** The report also says
+   whether a neighbouring horizon agrees, which makes a chance yes less likely, but it is no
+   condition. A no is *not shown*, never *no better*.
+   - Revised by the developer on 2026-12-15, before any result: the same day a yes had first needed a
+     neighbouring yes. That would lower the already low power further and could throw away a
+     valuable result.
 5. **Second question:** what the strongest 1 % of the points earn before costs, against the 20 bps fee.
 6. **Clusters are judged on a relative scale** (decision 36), for every scorer and horizon. The
    absolute rule and the success gate of ADR 0006 stay as they are, for a model that gets that sure.
@@ -118,7 +121,7 @@ seed's samples; every signal is positive for UP; the window pilot behaves as bef
 |---|---|
 | W1 the strongest 1 % of a skewed score lie on one side, so gross bps hold its drift | Fixed: share of UP, daily share range and gross bps beyond the drift in the report |
 | W2 the tables showed only the interval over days, which leaves the seeds' spread out | Fixed: a star where the verdict holds, seeds included; clearing the fee needs every seed and both intervals |
-| W3 six horizons: up to 12–28 % for one false yes if they were independent; and little power: with a seed spread of 0.005 a true AUC gain of 0.01 is found 44 % of the time | **Decided (developer):** a yes needs a neighbouring yes (A4); the report says *not shown* and names the power |
+| W3 six horizons: up to 12–28 % for one false yes if they were independent; and little power: with a seed spread of 0.005 a true AUC gain of 0.01 is found 44 % of the time | **Decided (developer):** a neighbouring yes is reported, not required (A4), to keep the power there is; the report says *not shown* and names the power |
 | W4 seven of 12 mutants survived the tests | Fixed: a planted case for each; all seven and three new ones are caught |
 | S1 half of all points are votes by construction | The share of votes is in the report |
 | S2 "isolated" included the votes building up a cluster | Renamed: outside a cluster |

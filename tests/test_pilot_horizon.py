@@ -209,11 +209,22 @@ def test_clearing_the_fee_takes_every_seed_and_both_intervals(by_seed, seeds, cl
     assert not horizon_report._above(p | {"seed_interval": None}, 20)
 
 
-def test_a_lone_yes_is_not_supported():
-    assert horizon_report.supported([True, False, True, True, False, True]) == [
-        False, False, True, True, False, False,
+def test_a_neighbours_yes_is_reported_whatever_the_horizons_own_answer():
+    assert horizon_report.neighbour_yes([True, False, True, True, False, False]) == [
+        False, True, True, True, True, False,
     ]  # fmt: skip
-    assert horizon_report.supported([True]) == [False]
+    assert horizon_report.neighbour_yes([True]) == [False]
+
+
+def test_a_lone_yes_stands_in_the_report(done):
+    _, _, run_dir = done
+    (path,) = (run_dir / "analysis").glob("*/analysis.json")
+    a = json.loads(path.read_text())
+    a["horizons"]["5s"] |= {"beats_every_baseline": True, "neighbour_yes": False}
+    a["horizons"]["10s"] |= {"beats_every_baseline": False, "neighbour_yes": True}
+    rows = horizon_report.markdown(a).splitlines()
+    table = rows[next(i for i, r in enumerate(rows) if "Beats every one" in r) :]
+    assert table[2].endswith("| **yes** | no |") and table[3].endswith("| not shown | yes |")
 
 
 # --- the run --------------------------------------------------------------------------------------

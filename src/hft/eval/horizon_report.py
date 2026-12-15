@@ -203,12 +203,10 @@ def _top(
     }
 
 
-def supported(yes: list[bool]) -> list[bool]:
-    """A yes next to another yes. Six horizons ask the question six times, so a lone yes may be
-    chance; neighbouring horizons share their signal (ADR 0007 A4)."""
-    return [
-        y and any(yes[j] for j in (i - 1, i + 1) if 0 <= j < len(yes)) for i, y in enumerate(yes)
-    ]
+def neighbour_yes(yes: list[bool]) -> list[bool]:
+    """Per horizon, whether a horizon next to it says yes. Context for the reader, no condition: a
+    yes stands on its own (ADR 0007 A4)."""
+    return [any(yes[j] for j in (i - 1, i + 1) if 0 <= j < len(yes)) for i in range(len(yes))]
 
 
 def horizon_key(cfg: Config) -> str:
@@ -256,8 +254,8 @@ def analyse(run_dir: Path, cfg: Config) -> Path:
             spacing_s,
         )
     yes = [r["beats_every_baseline"] for r in results.values()]
-    for r, s in zip(results.values(), supported(yes), strict=True):
-        r["supported_by_a_neighbour"] = s
+    for r, s in zip(results.values(), neighbour_yes(yes), strict=True):
+        r["neighbour_yes"] = s
     sha, dirty = provenance.git_state(provenance.PROJECT_ROOT)
     analysis = {
         "run_id": run_dir.name,
@@ -292,12 +290,6 @@ def _of(p: dict[str, Any], k: float = 1, digits: int = 2) -> str:
     return f"{k * p['value']:.{digits}f} ({_span(p['interval'], k, digits)}){star}"
 
 
-def _answer(h: dict[str, Any]) -> str:
-    if not h["beats_every_baseline"]:
-        return "not shown"
-    return "**yes**" if h["supported_by_a_neighbour"] else "alone: may be chance"
-
-
 def _time(s: float) -> str:
     return f"{s / 60:g} min" if s >= 60 else f"{s:g} s"
 
@@ -319,18 +311,20 @@ def markdown(a: dict[str, Any]) -> str:
         "minus the baseline (95 % over days), and the verdict, which also needs every seed on one "
         "side and the t-interval over the seeds. *Inconclusive* is not equality.",
         "",
-        "The question is asked once per horizon, so a yes counts only next to another one. *Not "
-        "shown* does not mean that the network is no better: with three seeds a true gain of 0.01 "
-        "is found less than half of the time.",
+        "Every horizon is judged on its own. Asked six times, the question can be answered yes "
+        "once by chance; a yes at a neighbouring horizon makes that less likely, but it is no "
+        "condition. *Not shown* does not mean that the network is no better: with three seeds a "
+        "true gain of 0.01 is found less than half of the time.",
         "",
     ]
     rows = [
         [_time(h["horizon_s"])]
         + [_num(h["scorers"][n]["direction_auc"], 4) for n in names]
-        + [_answer(h)]
+        + ["**yes**" if h["beats_every_baseline"] else "not shown"]
+        + ["yes" if h["neighbour_yes"] else "no"]
         for h in hs.values()
     ]
-    out += _table(["Horizon", *names, "Beats every one"], rows)
+    out += _table(["Horizon", *names, "Beats every one", "So does a neighbour"], rows)
     rows = [
         [_time(h["horizon_s"])]
         + [
