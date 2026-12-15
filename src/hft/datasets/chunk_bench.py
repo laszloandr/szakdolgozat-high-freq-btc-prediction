@@ -23,6 +23,7 @@ worker's memory and die with it.
 """
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -201,10 +202,14 @@ def system_state() -> dict[str, Any]:
 
 
 def measure_in_subprocess(
-    where: Path, request: dict[str, Any], module: str = "hft.datasets.chunk_bench_worker"
+    where: Path,
+    request: dict[str, Any],
+    module: str = "hft.datasets.chunk_bench_worker",
+    code: Path | None = None,
 ) -> tuple[dict, dict]:
     """One setting in a fresh interpreter (`python -m module request result`), sampled from here
-    while it runs."""
+    while it runs. `code`: a directory whose `hft` package is imported instead of the installed
+    one."""
     where.mkdir(parents=True)
     req, out, log_path = where / "request.json", where / "result.json", where / "worker.log"
     write_json(req, request)
@@ -215,6 +220,7 @@ def measure_in_subprocess(
             [sys.executable, "-m", module, str(req), str(out)],
             stdout=log,
             stderr=subprocess.STDOUT,
+            env=os.environ | ({"PYTHONPATH": str(code)} if code else {}),
         )
         t0 = time.monotonic()
         while True:
