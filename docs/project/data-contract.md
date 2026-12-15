@@ -248,7 +248,8 @@ class Batch:
 
 The input configuration comes from the `dataset` config section: `window`, `train_stride`,
 `train_chunk_days`,
-`price`, `volume`, `aux` and `sigma_floor` (ADR 0005 A5). Phase 6 fills the model's `DataSpec`
+`price`, `volume`, `aux` and `sigma_floor` (ADR 0005 A5); `threads` and `queue_depth` are
+`produce`'s batch preparation (decision 32, ADR 0005 A9: 4 and 8). Phase 6 fills the model's `DataSpec`
 from it:
 
 ```python

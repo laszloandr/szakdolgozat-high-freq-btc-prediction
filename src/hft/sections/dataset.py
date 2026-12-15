@@ -7,6 +7,11 @@
 - `train_chunk_days`: the largest chunk of train days read into RAM together and shuffled within
   (decision 29 as amended, ADR 0005 A8: 64); an epoch's days are split into ceil(n / this) chunks
   as evenly as possible.
+- `threads`, `queue_depth`: batch preparation (decision 32, ADR 0005 A9): `threads` threads share
+  the loaded chunk, 0 prepares every batch in the calling thread; at most `queue_depth` batches are
+  submitted and not yet handed out, more than `threads` so no thread idles. Developer 2026-12-15:
+  4 and 8 as phase 6's starting values, from run `20261214T232441Z-b26595`; the phase-6 timing
+  confirms them. Read by the phase-6 timing and the phase-7 trainer.
 - `price`, `volume`, `aux`: the experiment's input configuration (ADR 0002 B5–B7, B10); `aux` is a
   subset of the model auxiliary columns in schema order, `()` is the original DeepLOB.
 - `sigma_floor`: the σ floor of every model auxiliary column in its own unit (decision 15, ADR 0002
@@ -42,6 +47,8 @@ class DatasetConfig(Section):
     window: int = Field(ge=1)
     train_stride: int = Field(ge=1)
     train_chunk_days: int = Field(ge=1)
+    threads: int = Field(ge=0)
+    queue_depth: int = Field(ge=1)
     price: str
     volume: str
     aux: tuple[str, ...] = ()
@@ -50,6 +57,11 @@ class DatasetConfig(Section):
     @model_validator(mode="after")
     def _valid(self) -> Self:
         check_input(self.price, self.volume, self.aux)
+        if self.threads and self.queue_depth <= self.threads:
+            raise ValueError(
+                f"queue_depth ({self.queue_depth}) must exceed the thread count ({self.threads}): "
+                "while the consumer holds one batch, queue_depth - 1 are in flight"
+            )
         missing = [c for c in MODEL_AUX if c not in self.sigma_floor]
         extra = [c for c in self.sigma_floor if c not in MODEL_AUX]
         if missing or extra:

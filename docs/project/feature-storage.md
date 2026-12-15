@@ -632,8 +632,8 @@ Representations are never combined in one tensor.
   only after the ablation (ADR 0002 C4).
 - **Decision 19:** decided (ADR 0003 A3): stride 5 with a seeded per-epoch offset in training, every
   point in evaluation; built in phase 5.
-- **Decision 32:** the thread count and queue depth of batch preparation, from the phase-5 thread
-  measurement and the phase-6 timing (ADR 0005 A9).
+- **Decision 32:** the thread count and queue depth of batch preparation: 4 and 8 since
+  2026-12-15, from the phase-5 thread measurement; the phase-6 timing confirms them (ADR 0005 A9).
 - **Decision 11:** fee decided (0.1 % per side, 20 bps round trip, ADR 0003 A5); latency, sizing and
   streak length open.
 - **Decision 24:** margin, confidence level and block length, asked in the E0 plan.

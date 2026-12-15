@@ -18,7 +18,7 @@ their validity review (ADR 0005 D); the thread measurement (run `20261214T163504
 poor scaling, so a loaded chunk is normalised once per row and a batch only gathers its windows
 (A10, bitwise the same samples, about 12× faster); the rerun at `W` = 1500 (run
 `20261214T232441Z-b26595`) shows the threads scaling (4 threads about 3×, 8 little more); the
-thread count and queue depth follow the phase-6 timing.
+config holds 4 threads and queue depth 8 as phase 6's starting values.
 The root `*.py` and `*.ipynb` files are the original, defective pipeline. They are moved into
 `src/hft/` phase by phase (`docs/project/file-map.md`). Old metrics are invalid and are never used
 as targets or sanity checks.
@@ -191,14 +191,15 @@ Decided so far:
   free-threaded Python, no MPS preprocessing (32, ADR 0005 A9);
 - on 2026-12-14: every row of a loaded chunk normalised once on the producer threads, a batch
   gathering its windows, instead of vectorising `read()` across days (ADR 0005 A10); the window of
-  the ablation, `W` = 1500 (5 minutes; 20, ADR 0002 A20).
+  the ablation, `W` = 1500 (5 minutes; 20, ADR 0002 A20);
+- on 2026-12-15: batch preparation on 4 threads with queue depth 8, phase 6's starting values
+  (32, ADR 0005 A9).
 
 Still open:
 - margin, confidence level and block length of the ablation's retention rule (24): deferred; the
   plan for E0 must ask for them before any ablation run;
 - LSTM dropout, batch size;
-- the thread count and queue depth of batch preparation, from the phase-5 and phase-6
-  measurements (32);
+- the confirmation of the thread count and queue depth by the phase-6 timing (32);
 - latency, sizing and streak length (the fee is decided; 11, ADR 0003 D);
 - MLflow: deferred (decision 5); reopen when comparing more than about 20 runs with `runs diff`
   becomes slow (plan §2.3);

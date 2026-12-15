@@ -95,6 +95,8 @@ def config(
             window=window,
             train_stride=stride,
             train_chunk_days=chunk_days,
+            threads=0,
+            queue_depth=1,
             price=price,
             volume=volume,
             aux=aux,

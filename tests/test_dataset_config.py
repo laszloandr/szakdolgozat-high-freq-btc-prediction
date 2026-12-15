@@ -26,6 +26,8 @@ def base() -> dict:
         "window": 100,
         "train_stride": 5,
         "train_chunk_days": 2,  # four smoke train days -> two chunks (bench_threads reads 2)
+        "threads": 2,
+        "queue_depth": 3,
         "price": "raw",
         "volume": "raw",
         "aux": [],
@@ -65,6 +67,9 @@ def test_valid_dataset_and_bench_sections(tmp_path):
         ("window", 0, "window"),
         ("train_stride", 0, "train_stride"),
         ("train_chunk_days", 0, "train_chunk_days"),
+        ("threads", -1, "threads"),
+        ("queue_depth", 0, "queue_depth"),
+        ("queue_depth", 2, "must exceed the thread count"),
         ("aux", ["update_count"], "diagnostic"),
         ("aux", ["book_age_ms"], "diagnostic"),
         ("aux", ["obi_l1", "obi_l1"], "duplicate"),
@@ -79,12 +84,21 @@ def test_invalid_dataset_values_fail_before_any_work(tmp_path, key, value, match
         load(tmp_path, data)
 
 
-def test_the_chunk_size_is_required(tmp_path):
-    # ADR 0005 A8: the chunk size is the developer's value, never a code default
+@pytest.mark.parametrize("key", ["train_chunk_days", "threads", "queue_depth"])
+def test_the_chunk_size_and_the_batch_preparation_are_required(tmp_path, key):
+    # ADR 0005 A8 and A9: the developer's values, never a code default
     data = base()
-    data["dataset"].pop("train_chunk_days")
-    with pytest.raises(ConfigError, match="train_chunk_days"):
+    data["dataset"].pop(key)
+    with pytest.raises(ConfigError, match=key):
         load(tmp_path, data)
+
+
+def test_inline_preparation_needs_no_queue_above_the_threads(tmp_path):
+    # threads = 0 prepares every batch in the calling thread (the producer's inline reference)
+    data = base()
+    data["dataset"].update(threads=0, queue_depth=1)
+    cfg = load(tmp_path, data)
+    assert (cfg.dataset.threads, cfg.dataset.queue_depth) == (0, 1)
 
 
 @pytest.mark.parametrize(
@@ -171,6 +185,8 @@ def test_real_and_smoke_configs_hold_the_decided_dataset_values(tmp_path, monkey
     assert real.dataset.window == 1500
     assert real.bench_threads.window == 1500
     assert real.dataset.train_chunk_days == 64  # ADR 0005 A8
+    # decision 32, developer 2026-12-15: phase 6's starting values (run 20261214T232441Z-b26595)
+    assert (real.dataset.threads, real.dataset.queue_depth) == (4, 8)
     assert (real.dataset.price, real.dataset.volume, real.dataset.aux) == ("raw", "raw", ())
     assert real.bench_data.windows == (100, 1500)
     assert real.bench_data.batch_sizes == (256, 1024)

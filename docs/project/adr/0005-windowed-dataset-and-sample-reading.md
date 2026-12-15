@@ -201,7 +201,11 @@ at `W` = 100 and about 276 KB at `W` = 1500.
      reach the model in that order, so the result is byte-identical for every thread count and queue
      depth; a test asserts it (data on CPU; MPS is not fully deterministic, phase 7 risks).
    - The thread count and the queue depth become config values that the developer sets from the
-     measurements.
+     measurements. **Set 2026-12-15 (developer):** `dataset.threads` 4 and `dataset.queue_depth` 8,
+     phase 6's starting values, from run `20261214T232441Z-b26595` (Thread measurement after A10);
+     the phase-6 timing confirms or changes them. Validation: `threads` ≥ 0 (0 prepares inline),
+     and with threads `queue_depth` above `threads`; both are required, with no code default. The
+     `dataset` section enters no stage key, so no cache changes.
    - Excluded: free-threaded Python (the toolchain stays the standard Python 3.14 build, ADR 0004);
      preprocessing on MPS (only the finished float32 batch is copied to the device); a torch
      `DataLoader` with worker processes.
@@ -577,7 +581,8 @@ Readings:
   share cores and memory bandwidth (unified memory with MPS), comes from the phase-6 timing.
   Proposal to the developer: 4 threads and `queue_depth` 8 as phase 6's starting values; 2 threads
   if the model consumes less than about 90 thousand samples/s; 8 threads rejected (little or no
-  gain, memory pressure in every setting, one swap growth, p99 up to 94 ms).
+  gain, memory pressure in every setting, one swap growth, p99 up to 94 ms). The developer set
+  4 threads and depth 8 on 2026-12-15 (A9).
 
 ## C. Validity review (2026-12-13)
 

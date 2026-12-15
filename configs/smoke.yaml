@@ -41,6 +41,8 @@ dataset:                        # the real values, except that nothing here is a
   window: 100
   train_stride: 5
   train_chunk_days: 2           # four synthetic train days -> two chunks
+  threads: 4
+  queue_depth: 8
   price: raw
   volume: raw
   aux: []
