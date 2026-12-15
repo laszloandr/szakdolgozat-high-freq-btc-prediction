@@ -14,6 +14,12 @@ from typing import Any
 import numpy as np
 
 
+def _resampled_days(n: int, block_days: int, samples: int, seed: int) -> np.ndarray:
+    rng = np.random.default_rng(np.random.SeedSequence([seed, 8]))
+    starts = rng.integers(0, n, (samples, -(-n // block_days)))
+    return (starts[:, :, None] + np.arange(block_days)).reshape(samples, -1)[:, :n] % n
+
+
 def block_interval(
     x: np.ndarray, *, block_days: int, confidence: float, samples: int, seed: int
 ) -> tuple[float, float] | None:
@@ -22,9 +28,7 @@ def block_interval(
     n = len(x)
     if n < 2 * block_days:
         return None
-    rng = np.random.default_rng(np.random.SeedSequence([seed, 8]))
-    starts = rng.integers(0, n, (samples, -(-n // block_days)))
-    at = (starts[:, :, None] + np.arange(block_days)).reshape(samples, -1)[:, :n] % n
+    at = _resampled_days(n, block_days, samples, seed)
     tail = (1 - confidence) / 2
     lo, hi = np.quantile(x[at].mean(axis=1), [tail, 1 - tail])
     return float(lo), float(hi)
@@ -56,6 +60,21 @@ def seed_interval(by_seed: np.ndarray, confidence: float) -> tuple[float, float]
     return float(np.mean(by_seed)) - half, float(np.mean(by_seed)) + half
 
 
+def _verdict(
+    by_seed: np.ndarray,
+    interval: tuple[float, float] | None,
+    seeds: tuple[float, float] | None,
+    lower_is_better: bool,
+    seed_noise: bool,
+) -> str:
+    if interval is not None and (interval[0] > 0 or interval[1] < 0):
+        sign = np.sign(interval[0])
+        beyond = not seed_noise or (seeds is not None and (seeds[0] > 0 or seeds[1] < 0))
+        if beyond and (np.sign(by_seed) == sign).all():
+            return "second better" if (sign > 0) == lower_is_better else "first better"
+    return "inconclusive"
+
+
 def contrast(
     first: dict[int, dict[int, float]],
     second: dict[int, dict[int, float]],
@@ -85,12 +104,7 @@ def contrast(
         diff.mean(axis=0), block_days=block_days, confidence=confidence, samples=samples, seed=seed
     )
     seeds = seed_interval(by_seed, confidence)
-    verdict = "inconclusive"
-    if interval is not None and (interval[0] > 0 or interval[1] < 0):
-        sign = np.sign(interval[0])
-        beyond = not seed_noise or (seeds is not None and (seeds[0] > 0 or seeds[1] < 0))
-        if beyond and (np.sign(by_seed) == sign).all():
-            verdict = "second better" if (sign > 0) == lower_is_better else "first better"
+    verdict = _verdict(by_seed, interval, seeds, lower_is_better, seed_noise)
     return {
         "difference": float(by_seed.mean()),
         "by_seed": dict(zip(sorted(first), by_seed.tolist(), strict=True)),
@@ -98,4 +112,63 @@ def contrast(
         "seed_interval": seeds,
         "days": len(days),
         "verdict": verdict,
+    }
+
+
+Parts = tuple[np.ndarray, np.ndarray]  # per seed and day, a sum and its count: [seeds, days]
+
+
+def pooled(
+    first: Parts,
+    second: Parts | None = None,
+    *,
+    block_days: int,
+    confidence: float,
+    samples: int,
+    seed: int,
+    seed_noise: bool,
+) -> dict[str, Any]:
+    """A mean over events that are unevenly spread over the days, or the difference of two such
+    means; higher is better. Whole days are resampled, so a day counts with its events. A part
+    with one seed is compared with every seed of the other. Values are None without events. With
+    `seed_noise` a single seed gives no verdict, as in `contrast`; a scorer that has no seeds is
+    judged without it."""
+
+    def means(at: np.ndarray | None) -> np.ndarray | None:
+        """[seeds] or [samples, seeds]; None when some seed has no event at all."""
+        out = []
+        for part in (first, second) if second is not None else (first,):
+            total, count = (np.asarray(x, np.float64) for x in part)
+            if (count.sum(axis=1) == 0).any():
+                return None
+            if at is not None:
+                total, count = total[:, at].sum(axis=2).T, count[:, at].sum(axis=2).T
+            else:
+                total, count = total.sum(axis=1), count.sum(axis=1)
+            # a resample without any event of a seed says nothing
+            out.append(np.divide(total, count, out=np.full(total.shape, np.nan), where=count > 0))
+        return out[0] if len(out) == 1 else out[0] - out[1]
+
+    by_seed = means(None)
+    if by_seed is None:
+        return {
+            "value": None,
+            "by_seed": [],
+            "interval": None,
+            "seed_interval": None,
+            "verdict": "inconclusive",
+        }
+    n, interval = np.asarray(first[0]).shape[1], None
+    if n >= 2 * block_days:
+        draws = means(_resampled_days(n, block_days, samples, seed)).mean(axis=1)
+        tail = (1 - confidence) / 2
+        lo, hi = np.nanquantile(draws, [tail, 1 - tail])
+        interval = (float(lo), float(hi)) if np.isfinite(lo) else None
+    seeds = seed_interval(by_seed, confidence)
+    return {
+        "value": float(by_seed.mean()),
+        "by_seed": by_seed.tolist(),
+        "interval": interval,
+        "seed_interval": seeds,
+        "verdict": _verdict(by_seed, interval, seeds, False, seed_noise),
     }

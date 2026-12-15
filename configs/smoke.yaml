@@ -131,3 +131,14 @@ pilot:                          # tiny: four synthetic train days, one val day
   final_val_stride: 5
   max_hours: 1
   rehearsal_steps: 2
+
+pilot_horizon:                  # tiny; one val day has no earlier days, so no relative scale
+  variant: A
+  horizons:
+    - {horizon_s: 5, threshold_bps: 0}
+    - {horizon_s: 10, threshold_bps: 0}
+  flow_s: 1
+  logistic_s: [0.2, 1, 4]
+  top_share: 0.05
+  relative: {history_days: 1, vote_min: 1.0, clip: 5.0}
+  max_hours: 1

@@ -166,3 +166,18 @@ pilot:                          # `hft pilot-window` (ADR 0006 A1-A5, developer 
   final_val_stride: 50          # the last epoch: every 10 s, for the clusters
   max_hours: 4
   rehearsal_steps: 60
+
+pilot_horizon:                  # `hft pilot-horizon` (ADR 0007, developer 2026-12-15); trains with `pilot`
+  variant: A                    # 20 s at 200 ms
+  horizons:                     # threshold: the 1/3 quantile of |r| on train days (label_report)
+    - {horizon_s: 10, threshold_bps: 0.25}
+    - {horizon_s: 30, threshold_bps: 0.86}
+    - {horizon_s: 60, threshold_bps: 1.35}
+    - {horizon_s: 120, threshold_bps: 1.99}
+    - {horizon_s: 300, threshold_bps: 3.24}
+    - {horizon_s: 600, threshold_bps: 4.74}   # `labels` with balanced classes instead of 20 bps
+  flow_s: 1                     # net_ofi, net_ofi_deep as single signals; stronger than 20 s on train
+  logistic_s: [0.2, 1, 20]      # last row, last second, the whole window of variant A
+  top_share: 0.01
+  relative: {history_days: 5, vote_min: 1.0, clip: 5.0}   # fixed before any outcome was read
+  max_hours: 3
