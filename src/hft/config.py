@@ -115,7 +115,7 @@ class Config(Section):
             if getattr(self, name) is None:
                 raise ValueError(f"the dataset section needs the {name} section")
         grid_ms = self.features.grid_ms
-        span_ms = (d.window + d.train_stride) * grid_ms + round(self.labels.horizon_s * 1000)
+        span_ms = (d.history + d.train_stride) * grid_ms + round(self.labels.horizon_s * 1000)
         embargo_ms = self.splits.embargo_days * 86_400_000
         if embargo_ms < span_ms:
             raise ValueError(
