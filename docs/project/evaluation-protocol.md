@@ -125,10 +125,33 @@ the same table.
 
 A model that does not beat `persistence` and `imbalance_l1` on val has no result worth reporting.
 
-**Open (developer, to settle in the phase-6 plan):** `persistence` needs `mid(t − horizon)` in the
-same block and UTC day as `t`. At decision points where that point does not exist, the rule above
-gives no prediction, yet every baseline is evaluated on the same samples as the model (decision 22).
-What `persistence` predicts there is not decided.
+`persistence` needs `mid(t − horizon)` in the same block and UTC day as `t`. Where it does not exist
+(0.43 % of the train points at `W` = 1500) the baseline says FLAT: it has no signal (ADR 0006 B4).
+
+## Selective prediction and directional clusters (ADR 0006)
+
+Reported next to the point metrics, which stay as they are. All of it is computed from stored
+probabilities; its values are the `evaluation` config section (decision 34).
+
+- **Asymmetric utility.** Relative to a correct UP or DOWN (+1): FLAT before a move −0.1, a signal on
+  FLAT −1.3, the opposite direction −3.6. The decision maximises the expected utility of the
+  predicted probabilities. *Trade utility* leaves out missed moves, so a model that only says FLAT
+  gets exactly 0.
+- **Selective prediction.** Precision, opposite rate, hit rate (right among the signals followed by a
+  move) and net bps of the most confident 0.5, 1, 2, 5 and 10 % of points. The share needs the whole
+  period, so it compares models and is no trading rule.
+- **Directional clusters.** Predictions aggregated over trailing windows of 1, 5, 10 and 15 minutes,
+  strictly causal. Agreement, duration and time open describe the predictions only; correctness is
+  the label at a cluster's opening, once per cluster. A persistent wrong signal scores negative.
+- **Shuffled-days null.** The same clusters scored with another day's labels at the same time of day:
+  what does not beat it is persistent, not right.
+- **Success gate.** Signals that earn (interval above 0), enough of them, better than `persistence`
+  and `imbalance_l1`, and clusters that beat the null. All four are needed.
+- Neighbouring points share almost all of their horizon, so every interval is bootstrapped over days.
+- None of this is the backtest: moves are measured on the mid, without latency (phase 8).
+
+The **window pilot** (decision 33) uses one val point a minute, every 10 s in its last epoch, instead
+of every point. Its numbers choose the window and are no result.
 
 ## Ablation of input representations (ADR 0002)
 

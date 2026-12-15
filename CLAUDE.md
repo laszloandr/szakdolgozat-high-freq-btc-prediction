@@ -14,8 +14,11 @@ decision-19 sampling, the causal z-score, the embargo and test guards; training 
 preloaded train days (A8), normalises each chunk's rows once (A10) and prepares batches on threads
 (A9), bitwise the same samples for any thread count. At `W` = 1500 a train epoch's data path takes
 13 minutes inline and 4 minutes on 4 threads (run `20261214T232441Z-b26595`); the config holds 4
-threads and queue depth 8 as phase 6's starting values. Next: phase 6 (models, baselines, the
-window timing), starting with its plan.
+threads and queue depth 8 as phase 6's starting values. Phase 6 is in progress on
+`refactor/phase-6-models` (ADR 0006): DeepLOB, the baselines, the window pilot and the asymmetric,
+clustered evaluation are built; the pilot (2.8 hours) is the developer's to run. The GPU is the
+limit, not the data path: the ablation as planned would take months, so its window, stride and
+budget are decided after the pilot.
 The root `*.py` and `*.ipynb` files are the original, defective pipeline. They are moved into
 `src/hft/` phase by phase (`docs/project/file-map.md`). Old metrics are invalid and are never used
 as targets or sanity checks.
@@ -38,8 +41,8 @@ as targets or sanity checks.
 | Ingestion | built (phase 2) | `hft ingest`: Bybit archive, per day download → convert → verify → cleanup; full period ingested 2026-12-06 (583 days, ADR 0001) |
 | Quality validation | built (phases 2–3) | per-day integrity checks (warn/fail) and sequence validity in the ingest; block ids from gaps, `segment` and `valid` (`hft.data.gaps`) |
 | Transformation | features built (phase 3), labels built (phase 4) | `features` stage: 200 ms as-of grid cache, per-message OFI and interval aggregates, per-day statistics for every representation; `feature_report` stage: regime and σ evidence from train days; representations and the z-score are applied when samples are read (phase 5); `label_report` stage: horizon and threshold evidence from train days; `labels` stage: labels from raw mid in integer half-ticks, 10 minutes and 20 bps (ADR 0003 A6); `hft.datasets.windows.WindowDataset`: valid windows, decision-19 sampling, representation and z-score once per row of a loaded chunk (A10), chunked training order and threaded batch preparation (phase 5, ADR 0005) |
-| Algorithm execution | planned (phases 6–7) | `Forecaster` interface, baselines, DeepLOB |
-| Evaluation | planned (phases 7–8) | metrics per day; cost-aware backtest |
+| Algorithm execution | models built, training in progress (phases 6–7) | `hft.models`: DeepLOB, four baselines, `DataSpec`; `hft.train`: the epoch loop and the window pilot (ADR 0006); the full trainer in phase 7 |
+| Evaluation | partly built (phases 6–8) | `hft.eval`: point metrics, asymmetric utility, selective prediction, directional clusters, paired comparison over days, from stored predictions; `eval --final` in phase 7, cost-aware backtest in phase 8 |
 | Analysis and visualisation | planned (phase 9) | reports built from run artifacts |
 
 ## Toolchain
@@ -77,6 +80,9 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 | Data-path throughput (minutes; a tracked run) | `uv run hft bench-data --config configs/bybit-spot-btcusdt.yaml` |
 | Chunked-shuffle measurement (hours with the full matrix; the user runs it) | `uv run hft bench-chunks --config configs/bybit-spot-btcusdt.yaml` |
 | Thread measurement of batch preparation (about 50 minutes at `W` = 1500; the user runs it) | `uv run hft bench-threads --config configs/bybit-spot-btcusdt.yaml` |
+| Time the window pilot (a minute) | `uv run hft pilot-window --rehearse --config configs/bybit-spot-btcusdt.yaml` |
+| Window pilot (about 2.8 hours; the user runs it) | `caffeinate -i uv run hft pilot-window --config configs/bybit-spot-btcusdt.yaml` |
+| Analyse a pilot again without training | `uv run hft pilot-report <run_id> --config …` |
 | Ingest the order book (hours; the user runs it) | `uv run hft ingest run --config configs/bybit-spot-btcusdt.yaml` |
 | Ingest one component | `uv run hft ingest download\|convert\|verify --config … --date D`, `… cleanup [--date D] [--dry-run]` |
 | Per-day ingest status | `uv run hft ingest report --config …` |
@@ -135,7 +141,8 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 - `docs/project/adr/`: architecture decision records (0001: Bybit source and per-message store;
   0002: time grid, normalisation, input representations and the ablation framework;
   0003: labels, decision points and the threshold evidence; 0004: toolchain and process decisions; 0005: the windowed dataset, sample reading and the
-  data-path measurement)
+  data-path measurement; 0006: the window pilot and the
+  asymmetric, clustered evaluation)
 - `docs/project/evaluation-protocol.md`: splits, labels, metrics, baselines, backtest rules
 - `docs/project/file-map.md`: which original file becomes which module
 - `docs/project/modelling-logic.md`: the whole target flow from order book to result, step by step
@@ -190,9 +197,13 @@ Decided so far:
   gathering its windows, instead of vectorising `read()` across days (ADR 0005 A10); the window of
   the ablation, `W` = 1500 (5 minutes; 20, ADR 0002 A20);
 - on 2026-12-15: batch preparation on 4 threads with queue depth 8, phase 6's starting values
-  (32, ADR 0005 A9).
+  (32, ADR 0005 A9); the window pilot before the ablation, four inputs of 20 s and 5 minutes at
+  200 ms and 3 s (33, ADR 0006 A1–A6), which opens decision 20 again; the asymmetric utility, the
+  directional clusters and the success gate (34, ADR 0006 A7–A9).
 
 Still open:
+- after the pilot: the ablation's window (20), training stride (19), epochs and number of seeds;
+  proposed for `W` = 100: stride 100, at most 10 epochs;
 - margin, confidence level and block length of the ablation's retention rule (24): deferred; the
   plan for E0 must ask for them before any ablation run;
 - LSTM dropout, batch size;
