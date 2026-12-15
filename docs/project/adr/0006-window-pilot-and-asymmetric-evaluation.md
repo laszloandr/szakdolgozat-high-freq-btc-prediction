@@ -1,9 +1,9 @@
 # ADR 0006: The window pilot and the asymmetric, clustered evaluation
 
 - **Status:** accepted, 2026-12-15 (design approved by the developer the same day). Implemented on
-  branch `refactor/phase-6-models`; the pilot itself has not run yet. The three stricter rules of
-  section D (W1–W3) and the values of B9 were approved by the developer the same day, before any
-  result.
+  branch `refactor/phase-6-models`; the pilot ran the same day (result in section E). The three
+  stricter rules of section D (W1–W3) and the values of B9 were approved by the developer the same
+  day, before any result.
 - **Deciders:** the developer (requirements, design, values), Claude (evidence, definitions, wording).
 - **Related:**
   - `implementation-plan.md` §4 (phases 6–7) and §6 (decisions 9, 10, 19, 20, 24, 27, 33, 34);
@@ -198,6 +198,71 @@ FLAT-only, a merely persistent or a volatility-only model cannot pass the gate.
 
 The interval over days is itself somewhat narrow: it misses 8 % of the time for independent days
 and 13–21 % for strongly dependent ones, not 5 %.
+
+## E. Result (2026-12-15)
+
+Run `20261215T155114Z-d45fdc`, commit `7cecdac`, clean tree, three complete seeds in 3 h 2 min,
+analysis `46e7032323b1`. Val only: 60 days, 506,628 labelled points. Means over the seeds:
+
+| | Log-loss | AUC move | AUC direction | Signals | Success gate |
+|---|---|---|---|---|---|
+| A: 20 s at 200 ms | 0.4266 | 0.755 | 0.514 | none | not passed |
+| B: 18 s at 3 s | 0.4456 | 0.724 | 0.511 | none | not passed |
+| C: 5 min at 200 ms | 0.4145 | 0.778 | 0.527 | none | not passed |
+| D: 5 min at 3 s | 0.4298 | 0.763 | 0.518 | none | not passed |
+| `majority` (train frequencies) | 0.4776 | – | – | none | – |
+
+| Log-loss, first minus second | Difference | 95 %, days | 95 %, seeds | Verdict |
+|---|---|---|---|---|
+| **D − A** (the fixed question) | +0.0030 | −0.0029 … 0.0101 | −0.0074 … 0.0134 | inconclusive |
+| C − A: lookback at 200 ms | −0.0122 | −0.0149 … −0.0097 | −0.0221 … −0.0023 | C better |
+| D − B: lookback at 3 s | −0.0159 | −0.0215 … −0.0097 | −0.0275 … −0.0044 | D better |
+| B − A: resolution at 20 s | +0.0189 | 0.0157 … 0.0224 | 0.0172 … 0.0206 | A better |
+| D − C: resolution at 5 min | +0.0152 | 0.0096 … 0.0219 | 0.0127 … 0.0178 | C better |
+| Interaction | +0.0037 | −0.0021 … 0.0087 | −0.0005 … 0.0078 | inconclusive |
+
+1. **The question stays open, its parts do not:** a longer lookback helps at either resolution and a
+   coarser resolution hurts at either lookback, by similar amounts, so D and A end up level.
+2. **The gain is about whether the price moves, not where.** The log-loss is the sum of a move part
+   (FLAT or not) and a direction part (UP or DOWN, given a move). Ad-hoc, from the stored predictions:
+
+   | Seeds 0, 1, 2 | Move part | Direction part (a coin: 0.0886) |
+   |---|---|---|
+   | A | 0.3393, 0.3432, 0.3312 | 0.0890, 0.0884, 0.0886 |
+   | C | 0.3275, 0.3272, 0.3230 | 0.0887, 0.0884, 0.0887 |
+
+   The direction part of C − A is at most 0.0004 in every seed. `obi_l1` alone orders the direction
+   as well as any variant (AUC 0.529 on the same points).
+3. **No variant gave a signal.** The highest probability of UP or DOWN was 0.41; the utility breaks
+   even near 0.57. Before costs, always taking the likelier side gives +0.13 bps a point (A) and
+   +0.27 (C); always buying gave +0.34. The most confident 1 % give 2.1 to 6.2 bps (A) and 3.5 to
+   7.8 (C), mostly on the long side, against a fee of 20.
+4. **Not excluded:** that longer training would find a direction. Val log-loss was level after the
+   first epoch, and nothing pointed that way.
+5. **Cost:** C trains at about 980 samples/s against 10,300 for A. Its footprint reached 22.3 GB,
+   not the 14.3 GB of the rehearsal, with brief critical memory pressure and 5.6 GB of swap: a
+   rehearsal of 60 steps underestimates the memory of a long run.
+
+**Follow-up evidence from train days** (ad-hoc, 2026-12-15; every third train day, 151 days, a point
+a second; how raw `obi_l1` orders the direction of the non-zero moves, within a day, and what its
+strongest 1 % of points earn before costs; mean ± 1.96 standard errors over days):
+
+| Horizon | Direction AUC | Gross, bps |
+|---|---|---|
+| 5 s | 0.729 ± 0.011 | 0.76 ± 0.03 |
+| 10 s | 0.669 ± 0.011 | 0.84 ± 0.03 |
+| 30 s | 0.591 ± 0.008 | 0.89 ± 0.04 |
+| 1 min | 0.556 ± 0.005 | 0.89 ± 0.05 |
+| 2 min | 0.536 ± 0.003 | 0.87 ± 0.07 |
+| 5 min | 0.522 ± 0.002 | 0.82 ± 0.11 |
+| 10 min | 0.515 ± 0.002 | 0.71 ± 0.16 |
+
+The signal is worth just under 1 bp at every horizon: it is spent within seconds, and what follows
+only adds noise. `obi_l10` behaves the same; the order flow of the last 1 and 20 s is weaker.
+
+**What follows:** the horizon is examined before the ablation, and clusters are judged on a relative
+scale, because the absolute vote of A8 was never reached for long (ADR 0007). The ablation's window
+(20) and budget are not decided yet.
 
 ## Consequences
 

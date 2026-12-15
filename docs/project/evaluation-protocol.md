@@ -153,6 +153,19 @@ probabilities; its values are the `evaluation` config section (decision 34).
 The **window pilot** (decision 33) uses one val point a minute, every 10 s in its last epoch, instead
 of every point. Its numbers choose the window and are no result.
 
+**On a relative scale (ADR 0007, decision 36).** A weak model never reaches the absolute vote and
+leans to one side all day, so scores are also measured against their own previous 5 days (median,
+median absolute deviation). On that scale:
+
+- a network is compared with `obi_l1`, `obi_l10`, `net_ofi`, `net_ofi_deep` and a logistic regression
+  on the six auxiliary features, by the direction AUC within a day;
+- clusters are compared with isolated votes, also at equal strength on the same day, and with the
+  same clusters on another day's returns;
+- the agreement-weighted gross return above that null joins consistency and correctness.
+
+The **horizon pilot** (decision 35) uses it at six horizons. Its numbers choose a horizon and are no
+result.
+
 ## Ablation of input representations (ADR 0002)
 
 The aim is the input from which the **same** DeepLOB learns best, not a larger model. Each experiment

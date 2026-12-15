@@ -16,9 +16,12 @@ preloaded train days (A8), normalises each chunk's rows once (A10) and prepares 
 13 minutes inline and 4 minutes on 4 threads (run `20261214T232441Z-b26595`); the config holds 4
 threads and queue depth 8 as phase 6's starting values. Phase 6 is in progress on
 `refactor/phase-6-models` (ADR 0006): DeepLOB, the baselines, the window pilot and the asymmetric,
-clustered evaluation are built; the pilot (2.8 hours) is the developer's to run. The GPU is the
-limit, not the data path: the ablation as planned would take months, so its window, stride and
-budget are decided after the pilot.
+clustered evaluation are built, and the pilot has run (`20261215T155114Z-d45fdc`, ADR 0006 E): the
+networks tell when the price moves, hardly where, and no variant gave a signal at 10 minutes and
+20 bps. The horizon pilot (`hft pilot-horizon`, ADR 0007: six horizons against four simple signals
+and a logistic regression, 1 h 45 min) is built and the developer's to run. The GPU is the limit,
+not the data path: the ablation as planned would take months; its window, stride and budget are
+still to be decided.
 The root `*.py` and `*.ipynb` files are the original, defective pipeline. They are moved into
 `src/hft/` phase by phase (`docs/project/file-map.md`). Old metrics are invalid and are never used
 as targets or sanity checks.
@@ -82,6 +85,8 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 | Thread measurement of batch preparation (about 50 minutes at `W` = 1500; the user runs it) | `uv run hft bench-threads --config configs/bybit-spot-btcusdt.yaml` |
 | Time the window pilot (a minute) | `uv run hft pilot-window --rehearse --config configs/bybit-spot-btcusdt.yaml` |
 | Window pilot (about 2.8 hours; the user runs it) | `caffeinate -i uv run hft pilot-window --config configs/bybit-spot-btcusdt.yaml` |
+| Time the horizon pilot (2 minutes) | `uv run hft pilot-horizon --rehearse --config configs/bybit-spot-btcusdt.yaml` |
+| Horizon pilot (about 1 h 45 min; the user runs it) | `caffeinate -i uv run hft pilot-horizon --config configs/bybit-spot-btcusdt.yaml` |
 | Analyse a pilot again without training | `uv run hft pilot-report <run_id> --config …` |
 | Ingest the order book (hours; the user runs it) | `uv run hft ingest run --config configs/bybit-spot-btcusdt.yaml` |
 | Ingest one component | `uv run hft ingest download\|convert\|verify --config … --date D`, `… cleanup [--date D] [--dry-run]` |
@@ -142,7 +147,8 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
   0002: time grid, normalisation, input representations and the ablation framework;
   0003: labels, decision points and the threshold evidence; 0004: toolchain and process decisions; 0005: the windowed dataset, sample reading and the
   data-path measurement; 0006: the window pilot and the
-  asymmetric, clustered evaluation)
+  asymmetric, clustered evaluation; 0007: the horizon pilot, the simple signals and clusters on a
+  relative scale)
 - `docs/project/evaluation-protocol.md`: splits, labels, metrics, baselines, backtest rules
 - `docs/project/file-map.md`: which original file becomes which module
 - `docs/project/modelling-logic.md`: the whole target flow from order book to result, step by step
@@ -199,10 +205,12 @@ Decided so far:
 - on 2026-12-15: batch preparation on 4 threads with queue depth 8, phase 6's starting values
   (32, ADR 0005 A9); the window pilot before the ablation, four inputs of 20 s and 5 minutes at
   200 ms and 3 s (33, ADR 0006 A1–A6), which opens decision 20 again; the asymmetric utility, the
-  directional clusters and the success gate (34, ADR 0006 A7–A9).
+  directional clusters and the success gate (34, ADR 0006 A7–A9); after the window pilot, the
+  horizon pilot before the ablation, against four simple signals and a logistic regression (35),
+  and clusters on a relative scale (36) (ADR 0007).
 
 Still open:
-- after the pilot: the ablation's window (20), training stride (19), epochs and number of seeds;
+- after the horizon pilot: the horizon and threshold (ADR 0003 A6), the ablation's window (20), training stride (19), epochs and number of seeds;
   proposed for `W` = 100: stride 100, at most 10 epochs;
 - margin, confidence level and block length of the ablation's retention rule (24): deferred; the
   plan for E0 must ask for them before any ablation run;

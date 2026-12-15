@@ -200,6 +200,9 @@ phase-4 evidence and sets no value.
      set until the ablation has selected a configuration. Afterwards they may be revisited with that
      configuration: for example 5 or 15 minutes at 20 bps, or a higher threshold, each a set of
      5 seeds compared on val (ADR 0002 C4).
+   - **Brought forward 2026-12-15 (developer, ADR 0007 A1):** a pilot examines the horizon before the
+     ablation, because no network told the direction at 10 minutes (ADR 0006 E). The values here
+     stay until the developer decides on its result.
 
 ## B. Rules fixed earlier, implemented in phase 4
 
