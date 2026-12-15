@@ -16,9 +16,10 @@ updated: 2026-12-14
 >   - a többszálas batch-előállítás és a mérése, `hft bench-threads` (A9);
 >   - a szálas mérés (`20261214T163504Z-576a6f`): rossz skálázódás, a GIL a korlát;
 >   - a soronkénti normalizálás chunk-betöltéskor (A10): bitre ugyanazok a minták, kb. 12× gyorsabb;
->   - három validity review (2026-12-13: C, 2026-12-14: D és E);
+>   - négy validity review (2026-12-13: C, 2026-12-14: D és E, 2026-12-15: F);
 >   - az A10 utáni szálas mérés `W` = 1500-zal (`20261214T232441Z-b26595`): a szálak skálázódnak, 4 szálon ~3×.
-> - **Hátravan:** a phase-5 PR.
+> - **Lezárva:** a PR #7 mergelve 2026-12-15-én (`ac522df`); a D1 és a D3 kész, a D4 és a D14 a phase 7-ben folytatódik.
+> - **Következik:** a phase 6 (modellek, baseline-ok, ablak-időmérés `W` = 1500-zal), a tervével kezdve.
 > - **Eldöntve 2026-12-15:** 4 szál, `queue_depth` 8 a configban (`dataset.threads`, `dataset.queue_depth`), a phase 6 induló értékeként (decision 32).
 > - **Eldöntve 2026-12-14:** `W` = 1500 (5 perc) az ablációra (decision 20, ADR 0002 A20); a valós config is 1500.
 > - **Későbbi méréstől függ:** a batch size (phase 6).
@@ -680,7 +681,7 @@ Javítva: V1 egyetlen sorfüggvény a két útnak (eddig duplikált volt az öss
 **A phase 5 zárása:**
 1. ~~A `hft bench-threads` újrafuttatása `W` = 1500-zal~~ (kész, 18c; az ADR 0005-ben).
 2. ~~Szálszám és sor mélysége~~ (4 és 8 a configban, 2026-12-15).
-3. PR; a merge a tiéd.
+3. ~~PR~~ (PR #7, mergelve 2026-12-15).
 
 ---
 
@@ -692,8 +693,8 @@ Javítva: V1 egyetlen sorfüggvény a két útnak (eddig duplikált volt az öss
 | Döntéslista | `docs/project/implementation-plan.md` §6: 19, 20, 28–32 |
 | Kód | `src/hft/datasets/windows.py`, `producer.py`, `npy.py`, `bench*.py`, `chunk_bench*.py`, `thread_bench*.py`, `probes.py`; `src/hft/sections/` |
 | Runok | rebuild `20261213T121138Z-492587` · bench-data `20261213T122541Z-a7bf66` · chunk pilot `20261213T153456Z-e0dee1` · chunk full `20261213T161931Z-b26d32` · threads `20261214T163504Z-576a6f` · threads A10 után `20261214T232441Z-b26595` |
-| Commitok | a `refactor/phase-5-windows` ágon: `61df613` (phase 5 alap + bench-data), `328c0d3` (bench-chunks), utánuk az A8/A9 commitjai |
-| Tesztek | 510 gyors és 10 lassú, valós adatos teszt; mind átmegy |
+| Commitok | a `refactor/phase-5-windows` ágon: `61df613` (phase 5 alap + bench-data), `328c0d3` (bench-chunks), `2acbdcb` (A8/A9), `94aa715` (A10), `fb63a45` (F), `fd9a23d` (4 szál, mélység 8); merge: PR #7, `ac522df` |
+| Tesztek | 518 gyors és 10 lassú, valós adatos teszt; mind átmegy |
 
 ### Fogalmak
 
