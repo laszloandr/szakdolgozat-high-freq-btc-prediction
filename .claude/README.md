@@ -28,6 +28,7 @@ it belongs in the project (see below).
 | `skills/plan` | Plan before a multi-file change |
 | `agents/validity-reviewer` | Read-only review of methodological validity |
 | `commands/catchup` | Re-orient at the start of a session |
+| `commands/handoff` | End a session: update the docs, then write a catch-up prompt for the next one |
 | `hooks/`, `settings.json` | Optional automation; inert until the project provides the hook targets |
 
 ## What the project provides
