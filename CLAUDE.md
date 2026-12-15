@@ -8,17 +8,14 @@ the signal in a backtest that includes costs. A result is a set of metrics produ
 
 This project follows the lightweight data science framework in `.claude/` (see `.claude/README.md`).
 
-**State.** Refactoring in progress (`docs/project/implementation-plan.md`): phases 0–4 done (PRs
-#1–#6, the last merged 2026-12-12); phase 5 (windows, sample reading, z-score) is built on
-`refactor/phase-5-windows` (ADR 0005): caches rebuilt under the new keys (byte-identical), the
-data path measured, the validity review passed; the chunked-shuffle measurement
-(`hft bench-chunks`, decision 31) is done, and training will read chunks of 64 preloaded days
-(decision 29 amended, ADR 0005 A8) on several threads (decision 32, A9); both are built and passed
-their validity review (ADR 0005 D); the thread measurement (run `20261214T163504Z-576a6f`) showed
-poor scaling, so a loaded chunk is normalised once per row and a batch only gathers its windows
-(A10, bitwise the same samples, about 12× faster); the rerun at `W` = 1500 (run
-`20261214T232441Z-b26595`) shows the threads scaling (4 threads about 3×, 8 little more); the
-config holds 4 threads and queue depth 8 as phase 6's starting values.
+**State.** Refactoring in progress (`docs/project/implementation-plan.md`): phases 0–5 done (PRs
+#1–#7, the last merged 2026-12-15). Phase 5 (ADR 0005) built `WindowDataset`: valid windows,
+decision-19 sampling, the causal z-score, the embargo and test guards; training reads chunks of 64
+preloaded train days (A8), normalises each chunk's rows once (A10) and prepares batches on threads
+(A9), bitwise the same samples for any thread count. At `W` = 1500 a train epoch's data path takes
+13 minutes inline and 4 minutes on 4 threads (run `20261214T232441Z-b26595`); the config holds 4
+threads and queue depth 8 as phase 6's starting values. Next: phase 6 (models, baselines, the
+window timing), starting with its plan.
 The root `*.py` and `*.ipynb` files are the original, defective pipeline. They are moved into
 `src/hft/` phase by phase (`docs/project/file-map.md`). Old metrics are invalid and are never used
 as targets or sanity checks.
@@ -40,7 +37,7 @@ as targets or sanity checks.
 |---|---|---|
 | Ingestion | built (phase 2) | `hft ingest`: Bybit archive, per day download → convert → verify → cleanup; full period ingested 2026-12-06 (583 days, ADR 0001) |
 | Quality validation | built (phases 2–3) | per-day integrity checks (warn/fail) and sequence validity in the ingest; block ids from gaps, `segment` and `valid` (`hft.data.gaps`) |
-| Transformation | features built (phase 3), labels built (phase 4) | `features` stage: 200 ms as-of grid cache, per-message OFI and interval aggregates, per-day statistics for every representation; `feature_report` stage: regime and σ evidence from train days; representations and the z-score are applied when samples are read (phase 5); `label_report` stage: horizon and threshold evidence from train days; `labels` stage: labels from raw mid in integer half-ticks, 10 minutes and 20 bps (ADR 0003 A6); `hft.datasets.windows.WindowDataset`: valid windows, decision-19 sampling, representation and z-score per batch (phase 5, ADR 0005) |
+| Transformation | features built (phase 3), labels built (phase 4) | `features` stage: 200 ms as-of grid cache, per-message OFI and interval aggregates, per-day statistics for every representation; `feature_report` stage: regime and σ evidence from train days; representations and the z-score are applied when samples are read (phase 5); `label_report` stage: horizon and threshold evidence from train days; `labels` stage: labels from raw mid in integer half-ticks, 10 minutes and 20 bps (ADR 0003 A6); `hft.datasets.windows.WindowDataset`: valid windows, decision-19 sampling, representation and z-score once per row of a loaded chunk (A10), chunked training order and threaded batch preparation (phase 5, ADR 0005) |
 | Algorithm execution | planned (phases 6–7) | `Forecaster` interface, baselines, DeepLOB |
 | Evaluation | planned (phases 7–8) | metrics per day; cost-aware backtest |
 | Analysis and visualisation | planned (phase 9) | reports built from run artifacts |
@@ -79,7 +76,7 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 | List, show, compare runs | `uv run hft runs list --config …`, `… runs show <id> --config …`, `… runs diff <a> <b> --config …` |
 | Data-path throughput (minutes; a tracked run) | `uv run hft bench-data --config configs/bybit-spot-btcusdt.yaml` |
 | Chunked-shuffle measurement (hours with the full matrix; the user runs it) | `uv run hft bench-chunks --config configs/bybit-spot-btcusdt.yaml` |
-| Thread measurement of batch preparation (about 1–1.5 hours; the user runs it) | `uv run hft bench-threads --config configs/bybit-spot-btcusdt.yaml` |
+| Thread measurement of batch preparation (about 50 minutes at `W` = 1500; the user runs it) | `uv run hft bench-threads --config configs/bybit-spot-btcusdt.yaml` |
 | Ingest the order book (hours; the user runs it) | `uv run hft ingest run --config configs/bybit-spot-btcusdt.yaml` |
 | Ingest one component | `uv run hft ingest download\|convert\|verify --config … --date D`, `… cleanup [--date D] [--dry-run]` |
 | Per-day ingest status | `uv run hft ingest report --config …` |

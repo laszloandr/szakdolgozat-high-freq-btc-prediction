@@ -1,7 +1,7 @@
 # ADR 0005: The windowed dataset, sample reading and the data-path measurement
 
 - **Status:** accepted, 2026-12-13 (plan approved by the developer on 2026-12-12 and 2026-12-13).
-  Implemented in phase 5 on branch `refactor/phase-5-windows`.
+  Implemented in phase 5 on branch `refactor/phase-5-windows`; merged 2026-12-15 (PR #7).
 - **Deciders:** the developer (decisions and values), Claude (evidence, design and wording).
 - **Related:**
   - `implementation-plan.md` §3, §4 (phase 5) and §6 (decisions 7, 10, 15, 19, 20, 28–32);

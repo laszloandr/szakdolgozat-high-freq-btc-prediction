@@ -37,7 +37,8 @@ Status:
 - Decision 26 (2026-12-11): a scalar deep OFI column, `net_ofi_deep` (ADR 0002 A19). It amends the
   phase-3 `features` stage on the phase-4 branch (Phase 3, "Amendment"). Built 2026-12-12; σ floor
   0.179 BTC; ablation experiment E8 (C2) and the feature-report evidence (C3) approved 2026-12-12.
-- Phase 5 in progress (branch `refactor/phase-5-windows`; plan approved 2026-12-12/13, ADR 0005):
+- Phase 5 done (2026-12-15, PR #7, merged; branch `refactor/phase-5-windows`; plan approved
+  2026-12-12/13, ADR 0005):
   - built: `hft.sections` (one module per config section; stage keys cover the declared sections'
     modules, not `hft.config`, decision 28), `hft.datasets.windows` (`WindowDataset`: valid decision
     points, the per-cycle offset permutation, global shuffle (for training superseded by A8),
@@ -86,7 +87,9 @@ Status:
     inline, 4 on 4 threads (ADR 0005, Thread measurement after A10);
   - set 2026-12-15 (developer, decision 32): `dataset.threads` 4 and `dataset.queue_depth` 8 as
     phase 6's starting values; the phase-6 timing confirms them;
-  - still to do: the phase-5 PR.
+  - merged 2026-12-15 (PR #7, `ac522df`): 518 fast and 10 slow tests pass; four validity reviews
+    passed (ADR 0005 C–F); D1 and D3 done, D4 and D14 continue in phase 7.
+- Next: phase 6 (models, baselines and the window timing at `W` = 1500), starting with its plan.
 - Earlier steps:
   - Decisions 7 (phase-3 values), 8 and 13 were taken on 2026-12-06.
   - Proposals 14–20 were recorded on 2026-12-07 (§6).
@@ -669,8 +672,8 @@ joined the pipeline.**
   offset permutation by grid position, decision 19 as clarified in ADR 0005 A2), `read(day, row)`
   → `Batch(level, aux, y, ts, day)`, `floor_bound` (days on which a floor binds, for the phase-7
   run record). Plain numpy; no torch `DataLoader`.
-- Config: `dataset` (window, train_stride, price, volume, aux, sigma_floor) and `bench_data`
-  (decision 29, 30); the embargo check `embargo_days × 1 day ≥ (W + stride) × grid + horizon`.
+- Config: `dataset` (window, train_stride, train_chunk_days, threads, queue_depth, price, volume,
+  aux, sigma_floor) and `bench_data`, `bench_chunks`, `bench_threads` (decisions 29–32); the embargo check `embargo_days × 1 day ≥ (W + stride) × grid + horizon`.
 - Each config section's model is a module of `hft.sections`; a stage's key covers the modules of the
   sections it declares instead of `hft.config` (decision 28). The keys of all four stages change once.
 - `hft bench-data`: the throughput measurement as a tracked run, each setting in a fresh process.
@@ -688,8 +691,9 @@ joined the pipeline.**
 **Risks.** Random access across many memmapped days is slow on first touch: measured, a global
 shuffle is disk-bound (ADR 0005 Measured); training reads chunks of 64 preloaded days (A8). Whether
 batch preparation scales on threads is measured before the model needs it (A9); it scaled poorly at
-`W` = 100, and the rows of a chunk are now normalised once (A10). A training epoch is about 38.7 million
-samples and a val pass 25.5 million (all val points, decision 19); the per-epoch val pass of early
+`W` = 100, and the rows of a chunk are now normalised once (A10); after it 4 threads give about 3×
+(run `20261214T232441Z-b26595`). At `W` = 1500 a training epoch is about 38.5 million samples and
+a val pass 25.3 million (all val points, decision 19; 38.7 and 25.5 million at `W` = 100); the per-epoch val pass of early
 stopping is a phase-7 cost to plan from the measurement.
 **Acceptance.** These are the acceptance tests for D3 and D4:
 - No window covers a synthetic 30 s hole.
