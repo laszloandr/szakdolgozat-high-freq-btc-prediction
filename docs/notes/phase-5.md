@@ -18,7 +18,8 @@ updated: 2026-12-14
 >   - a soronkénti normalizálás chunk-betöltéskor (A10): bitre ugyanazok a minták, kb. 12× gyorsabb;
 >   - három validity review (2026-12-13: C, 2026-12-14: D és E);
 >   - az A10 utáni szálas mérés `W` = 1500-zal (`20261214T232441Z-b26595`): a szálak skálázódnak, 4 szálon ~3×.
-> - **Hátravan:** a szálszám és a sor mélysége (a phase-6 időméréssel együtt; javaslat: 4 szál, mélység 8), majd a phase-5 PR.
+> - **Hátravan:** a phase-5 PR.
+> - **Eldöntve 2026-12-15:** 4 szál, `queue_depth` 8 a configban (`dataset.threads`, `dataset.queue_depth`), a phase 6 induló értékeként (decision 32).
 > - **Eldöntve 2026-12-14:** `W` = 1500 (5 perc) az ablációra (decision 20, ADR 0002 A20); a valós config is 1500.
 > - **Későbbi méréstől függ:** a batch size (phase 6).
 
@@ -660,7 +661,7 @@ Javítva: V1 egyetlen sorfüggvény a két útnak (eddig duplikált volt az öss
   - 5-ösnél 1,4 GB.
 
   A sor a chunkváltást nem takarja el, mert a következő chunk csak az előző utolsó batche után töltődik be. Csak a modelllépés és a batch közti ingadozást simítja, az pedig kicsi (4 szálig a p99 a p50 legfeljebb 1,5-szerese).
-- **Javaslat** (a döntés a tiéd, a phase-6 időméréssel együtt):
+- **Javaslat**, amit 2026-12-15-én elfogadtál (a phase-6 időmérés erősíti meg):
   - induló érték 4 szál, `queue_depth` 8;
   - 2 szál, ha a modell 90 k minta/s-nál kevesebbet fogyaszt;
   - a 8 szálat elvetném: alig vagy semmit nem hoz, minden beállításban volt pressure warning, egyszer swap is, és a p99 elmegy 94 ms-ig.
@@ -669,7 +670,7 @@ Javítva: V1 egyetlen sorfüggvény a két útnak (eddig duplikált volt az öss
 
 | Kérdés | Honnan dől el |
 |---|---|
-| szálszám, sor mélysége (32) | az A10 utáni `hft bench-threads` (megvan, 18c) és a phase-6 időmérés |
+| szálszám, sor mélysége (32) | induló érték 4 és 8 (2026-12-15); a phase-6 időmérés erősíti meg |
 | batch size | phase 6 (decision 10) |
 | C = 32 tartalék | ha a modell mellett szűk a memória |
 | a 64 napos keverés hatása a tanulásra | phase-6/7 tanítási görbék |
@@ -678,7 +679,7 @@ Javítva: V1 egyetlen sorfüggvény a két útnak (eddig duplikált volt az öss
 
 **A phase 5 zárása:**
 1. ~~A `hft bench-threads` újrafuttatása `W` = 1500-zal~~ (kész, 18c; az ADR 0005-ben).
-2. Döntesz a szálszámról és a sor mélységéről, most induló értékként vagy a phase-6 mérés után.
+2. ~~Szálszám és sor mélysége~~ (4 és 8 a configban, 2026-12-15).
 3. PR; a merge a tiéd.
 
 ---
