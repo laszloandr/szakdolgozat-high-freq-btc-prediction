@@ -7,7 +7,7 @@ updated: 2026-12-14
 
 # Phase 5 – WindowDataset, mintavétel és az adatút mérése
 
-> [!info] Státusz (2026-12-14)
+> [!info] Státusz (2026-12-15)
 > - **Kész:**
 >   - a `WindowDataset` (érvényes pontok, mintavétel, batch-olvasás, z-score);
 >   - a config-szekciók modularizálása és a cache-ek újraépítése;
@@ -16,8 +16,9 @@ updated: 2026-12-14
 >   - a többszálas batch-előállítás és a mérése, `hft bench-threads` (A9);
 >   - a szálas mérés (`20261214T163504Z-576a6f`): rossz skálázódás, a GIL a korlát;
 >   - a soronkénti normalizálás chunk-betöltéskor (A10): bitre ugyanazok a minták, kb. 12× gyorsabb;
->   - három validity review (2026-12-13: C, 2026-12-14: D és E).
-> - **Hátravan:** a `hft bench-threads` újrafuttatása az A10 után (te indítod), a szálszám és a sor mélysége, majd a phase-5 PR.
+>   - három validity review (2026-12-13: C, 2026-12-14: D és E);
+>   - az A10 utáni szálas mérés `W` = 1500-zal (`20261214T232441Z-b26595`): a szálak skálázódnak, 4 szálon ~3×.
+> - **Hátravan:** a szálszám és a sor mélysége (a phase-6 időméréssel együtt; javaslat: 4 szál, mélység 8), majd a phase-5 PR.
 > - **Eldöntve 2026-12-14:** `W` = 1500 (5 perc) az ablációra (decision 20, ADR 0002 A20); a valós config is 1500.
 > - **Későbbi méréstől függ:** a batch size (phase 6).
 
@@ -633,11 +634,42 @@ A reviewer tévedésből lefuttatta a valós adatos slow teszteket is (csak olva
 
 Javítva: V1 egyetlen sorfüggvény a két útnak (eddig duplikált volt az összerakás); V2 kétlépéses betöltés (sorok, utána ablakok); V3 saját szakasz a kódban; V4 elavult docstringek. Kimenet bitre ugyanaz (12 golden digest). Új tesztek: három különböző W mellett a sortömbök bitre azonosak, csak a `valid` tér el; egy nap sorai ugyanazok egyedül, más napokkal és szálakon. A validity review PASS (70 368 referencia-olvasás régi és új kóddal, 0 eltérés); a három javaslata beépítve: az indexet használó ellenőrzés is a második lépésbe került.
 
+## 18c. Szálas mérés az A10 után (run `20261214T232441Z-b26595`)
+
+`W` = 1500, `B` = 1024, `queue_depth` 16, a tiszta `32b7a28` commiton; 30 beállítás, mind sikeres, 51 perc. Ismétlésen és bemeneten belül minden beállítás ugyanazokat a mintákat olvasta, ugyanabban a sorrendben.
+
+| Bemenet | inline | 1 szál | 2 szál | 4 szál | 8 szál |
+|---|---|---|---|---|---|
+| E0 (minta/s) | 85 k | 85 k | 161–168 k | 246–247 k | 238–250 k |
+| max (minta/s) | 49 k | 48–49 k | 94–95 k | 157–159 k | 202–203 k |
+| max: epoch adatútja | 13,1 perc | 13,2 perc | 6,7 perc | 4,0 perc | 3,2 perc |
+| max: footprint | 8,2 GB | 8,2 GB | 9,2–9,4 GB | 10,8–11,8 GB | 13,8–14,2 GB |
+
+- **Skálázódás:** 2 szál szinte veszteség nélkül (hatékonyság 0,94–0,98), 4 szál 2,9× (E0) és 3,2× (max). 8 szál max-nál +28 %, E0-nál semmi.
+- **Miért áll meg?** Szálanként is lassul egy batch olvasása (max p50: 19 → 23 → 34 ms 1, 4, 8 szálon). Egy batch 283 MB másolás, így valószínűleg a memória-sávszélesség a korlát (nem bizonyított). A gépen 8 performance és 4 efficiency mag van.
+- **Ismétlések:** 1 %-on belül egyeznek (E0 2 szálon 4 %).
+- **Chunkváltás:** prefetch nincs, ezért a fogyasztó kivárja a betöltést. Max bemenettel ez inline 6,3–7,3 s, 4 szálon 2,5–3,1 s, epochonként (8 chunk) ~54 s, illetve ~22 s.
+- **Memória:**
+  - 0–2 szálon a memory pressure végig normal.
+  - 4 szálon 2 beállításban rövid warning (0,5–0,8 s).
+  - 8 szálon mind a 6 beállításban warning (0,8–3,2 s), és egyszer 243 MB swap-növekedés.
+  - Közben más alkalmazások is futottak (induláskor 2,0 GB swap, 4,8 GB szabad memória).
+- **Amit ez a mérés nem mér:** a lassú fogyasztót. Itt a fogyasztó azonnal eldobja a batchet. Modell mellett (phase 6) a sorban `queue_depth` darab, egyenként 283 MB-os batch várhat:
+  - 16-os mélységnél ez 4,5 GB;
+  - 8-asnál 2,3 GB;
+  - 5-ösnél 1,4 GB.
+
+  A sor a chunkváltást nem takarja el, mert a következő chunk csak az előző utolsó batche után töltődik be. Csak a modelllépés és a batch közti ingadozást simítja, az pedig kicsi (4 szálig a p99 a p50 legfeljebb 1,5-szerese).
+- **Javaslat** (a döntés a tiéd, a phase-6 időméréssel együtt):
+  - induló érték 4 szál, `queue_depth` 8;
+  - 2 szál, ha a modell 90 k minta/s-nál kevesebbet fogyaszt;
+  - a 8 szálat elvetném: alig vagy semmit nem hoz, minden beállításban volt pressure warning, egyszer swap is, és a p99 elmegy 94 ms-ig.
+
 ## 19. Nyitott pontok
 
 | Kérdés | Honnan dől el |
 |---|---|
-| szálszám, sor mélysége (32) | az A10 utáni `hft bench-threads` és a phase-6 időmérés |
+| szálszám, sor mélysége (32) | az A10 utáni `hft bench-threads` (megvan, 18c) és a phase-6 időmérés |
 | batch size | phase 6 (decision 10) |
 | C = 32 tartalék | ha a modell mellett szűk a memória |
 | a 64 napos keverés hatása a tanulásra | phase-6/7 tanítási görbék |
@@ -645,8 +677,8 @@ Javítva: V1 egyetlen sorfüggvény a két útnak (eddig duplikált volt az öss
 | D20 (label-kiválasztás look-ahead) | phase 8, backtest |
 
 **A phase 5 zárása:**
-1. A `hft bench-threads` újrafuttatása `W` = 1500-zal (te indítod; a commit megvan).
-2. Az eredmény az ADR 0005-be kerül, és döntesz a szálszámról és a sor mélységéről.
+1. ~~A `hft bench-threads` újrafuttatása `W` = 1500-zal~~ (kész, 18c; az ADR 0005-ben).
+2. Döntesz a szálszámról és a sor mélységéről, most induló értékként vagy a phase-6 mérés után.
 3. PR; a merge a tiéd.
 
 ---
@@ -655,10 +687,10 @@ Javítva: V1 egyetlen sorfüggvény a két útnak (eddig duplikált volt az öss
 
 | Mi | Hol |
 |---|---|
-| Döntések, mérések, review-k | `docs/project/adr/0005-windowed-dataset-and-sample-reading.md` (A1–A10, Measured, Thread measurement, A10 measurements, C, D, E) |
+| Döntések, mérések, review-k | `docs/project/adr/0005-windowed-dataset-and-sample-reading.md` (A1–A10, Measured, Thread measurement, A10 measurements, Thread measurement after A10, C, D, E, F) |
 | Döntéslista | `docs/project/implementation-plan.md` §6: 19, 20, 28–32 |
 | Kód | `src/hft/datasets/windows.py`, `producer.py`, `npy.py`, `bench*.py`, `chunk_bench*.py`, `thread_bench*.py`, `probes.py`; `src/hft/sections/` |
-| Runok | rebuild `20261213T121138Z-492587` · bench-data `20261213T122541Z-a7bf66` · chunk pilot `20261213T153456Z-e0dee1` · chunk full `20261213T161931Z-b26d32` · threads `20261214T163504Z-576a6f` |
+| Runok | rebuild `20261213T121138Z-492587` · bench-data `20261213T122541Z-a7bf66` · chunk pilot `20261213T153456Z-e0dee1` · chunk full `20261213T161931Z-b26d32` · threads `20261214T163504Z-576a6f` · threads A10 után `20261214T232441Z-b26595` |
 | Commitok | a `refactor/phase-5-windows` ágon: `61df613` (phase 5 alap + bench-data), `328c0d3` (bench-chunks), utánuk az A8/A9 commitjai |
 | Tesztek | 510 gyors és 10 lassú, valós adatos teszt; mind átmegy |
 
