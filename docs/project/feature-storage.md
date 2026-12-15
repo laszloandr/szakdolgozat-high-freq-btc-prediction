@@ -1,8 +1,8 @@
 # Feature storage and the data pipeline: verified description
 
 This is the corrected version of the developer's working hypothesis about decision 23 (feature
-storage), written in the same structure. It describes the state as built and decided on 2026-12-08
-(phase 3, PR #4; ADR 0002 A1–A18).
+storage), written in the same structure. It describes the state as built and decided on 2026-12-12
+(phase 3, PR #4; deep OFI and phase 4, PR #6; ADR 0002 A1–A21, ADR 0003).
 
 Markers:
 - **[built]**: in the code and verified on real data;
@@ -40,7 +40,8 @@ Total: 46 columns.
 One representation-independent, **un-normalised** dataset on a fixed 200 ms grid, stored as `.npy`
 files and read as memmaps (not Parquet). Path:
 `~/hft-data/cache/features/<key>/date=YYYY-MM-DD/<column>.npy`, where `<key>` is the runner's cache
-key: config, input day identities and code.
+key: config, input day identities and code. The current cache: key `c47f27…`, run
+`20261212T120755Z-0554c0`, schema version 2.
 
 Every grid point of the day is stored, from the first one at or after the day's first message to the
 last one at or before its last message, **including points inside gaps**. Index `j` therefore always
@@ -63,21 +64,37 @@ Next to the day directories:
 - `meta.json`: column names and order, tick, grid, depth, gap threshold, schema version;
 - `stats/YYYY-MM-DD.json`: per-day sufficient statistics (count, mean, M2) over the day's usable
   points, for every representation (section 3);
-- `diag/YYYY-MM-DD.json`: descriptive per-day diagnostics (message rate, usable share, quantiles of
-  the aggregates).
+- `diag/YYYY-MM-DD.json`: descriptive per-day diagnostics (rows, gaps, blocks, message rate, usable
+  share, quantiles of the five interval aggregates and of `top10_changes`, and `deep_ofi_sums`, the
+  sums behind the `net_ofi_deep` evidence of ADR 0002 C3). `top_moves`, the number of messages that
+  moved a best price, is a grid diagnostic that only feeds these sums; it is not stored.
 
 A second stage, `feature_report`, writes `report.json` and `report.md`:
 - a descriptive part over the full period;
-- a modelling part from warm-up and train days only, which fails if it reads a later day.
+- a modelling part from warm-up and train days only, which fails if it reads a later day. It also
+  holds the `net_ofi_deep` evidence (correlation with `net_ofi`, re-indexing share; ADR 0002 C3).
 
-### 1.3 Corrections to the 50-column hypothesis
+`hft run` runs `features → feature_report → label_report → labels`; the two label stages are in 1.3.
+
+### 1.3 The label cache and the label evidence [built, phase 4]
+
+- `label_report`: the evidence for the horizon and the threshold, from train days only (it fails on
+  a later day): `~/hft-data/cache/label_report/<key>/report.json` and `report.md`.
+- `labels`: one int8 array per day, aligned row by row with the feature cache:
+  `~/hft-data/cache/labels/<key>/date=YYYY-MM-DD/y.npy` (DOWN 0, FLAT 1, UP 2, no label −1), and one
+  `meta.json` (horizon 600 s, 3,000 steps, threshold 20 bps, grid, encoding; per day the number of
+  points, the first `ts` and, except for test days, the class counts). 583 days, about 242 MB.
+- Built for every day, val and test included: a deterministic function of the raw mid, not a fit
+  (ADR 0003 C2).
+
+### 1.4 Corrections to the 50-column hypothesis
 
 | Hypothesis | Verified state | Why |
 |---|---|---|
-| daily Parquet | `.npy` memmaps | Training reads random windows from about 450 days (37 GB) with 24 GB of memory. A memmap reads only the touched pages; Parquet would decompress whole row groups. |
+| daily Parquet | `.npy` memmaps | Training reads random windows from about 450 days (37 GB) with 24 GB of memory. A memmap reads only the touched pages; Parquet would decompress whole row groups. Since ADR 0005 A8 training reads chunks of 64 days into RAM; a chunk loads at about 3.7 GB/s. |
 | `obi_l1`, `obi_l10`, `mid_return`, `mid_price` stored | **not stored**, computed when read | They follow exactly from the stored grid state. Storing them would duplicate the truth. |
 | `timestamp` | `ts` = the **grid point** time, not a message time | The age of the state is a separate column (`book_age_ms`). |
-| 50 columns | 46 | 4 columns can be derived |
+| 50 columns | 47 | 4 columns can be derived; `net_ofi_deep` was added later (decision 26, ADR 0002 A19) |
 | `ask_price_0` naming | `ask_0_price` | the store's pattern |
 | `update_count`, `book_age_ms` as features | diagnostics only | They encode Bybit's publication regime. On train days, at the switch on 2026-03-19, `update_count` shifts by +7.4σ, and `book_age_ms` mostly shows Bybit's push phase. |
 | prices as integer ticks "if lossless" | verified lossless | Every stored price on all 583 days is a multiple of 0.1 $. `ticks / 10` reproduces the stored float64 exactly. |
@@ -85,7 +102,7 @@ A second stage, `feature_report`, writes `report.json` and `report.md`:
 ## 2. End-to-end pipeline
 
 Three things are stored on disk: the order book store, the feature cache with its daily statistics,
-and (from phase 4) the label cache. Everything else is computed when a batch of samples is read.
+and (since phase 4) the label cache. Everything else is computed when a batch of samples is read.
 Labels are made from the raw mid of the grid, next to the features and never from them.
 
 ```mermaid
@@ -93,8 +110,9 @@ flowchart TD
     A["Bybit archive<br/>daily snapshot + deltas"] -->|"hft ingest"| B[("Order book store<br/>one row per message")]
     B -->|"features stage"| C[("Feature cache<br/>200 ms grid, un-normalised")]
     C -->|"same pass"| S[("Daily statistics<br/>per representation")]
-    C -->|"labels stage, phase 4"| Y[("Label cache")]
-    C --> R["Sample reader, phase 5<br/>windows, representation, z-score"]
+    C -->|"label_report stage, train days"| LE[("Label evidence")]
+    C -->|"labels stage, 600 s, 20 bps"| Y[("Label cache")]
+    C --> R["Sample reader, phase 5 (WindowDataset)<br/>windows, representation, z-score"]
     S --> R
     Y --> R
     R --> M["DeepLOB and baselines<br/>phases 6–7"]
@@ -186,7 +204,10 @@ message to the next. More size on the bid or less on the ask is buying pressure 
 opposite is selling pressure (negative). The definition is Cont, Kukanov and Stoikov (2014). On the
 bid side: if the best bid price rose, the whole new size counts; if it stayed, the change of size; if
 it fell, minus the old size. The ask side is the mirror image (the full table is in
-`hft.features.events`). Prices are compared as integer ticks, so "same price" is exact.
+`hft.features.events`). Prices are compared as integer ticks, so "same price" is exact. The same
+rules applied to each level 1–9 (the ranks below the best) and summed give `OFI_deep` per message
+(decision 26, ADR 0002 A19). When a best price moves, every deeper rank shifts, so the price-move
+branches count whole ranks (re-indexing).
 
 It is computed per message, before the grid, because one 200 ms grid interval often holds several
 messages. The states at two grid points would hide what happened between them: an order placed and
@@ -200,6 +221,10 @@ In the example:
 - m4: the best ask price rose: OFI + the old ask size = +0.5;
 - m5: bid size 2.5 → 2.8: OFI +0.3;
 - m6 opens block 42: no OFI.
+
+m1 has level-0 OFI 0; if the deeper bid level it changed lies within levels 1–9, its `OFI_deep` is
+not zero. m4 moves the best ask, so it re-indexes the ask ranks. Levels 1–9 are not shown, so the
+example leaves `OFI_deep` out.
 
 **Output in the example.** One OFI value (float64, BTC) per row; m0's value depends on the row
 before it:
@@ -220,9 +245,9 @@ Messages arrive at irregular times, from several per millisecond to none for sec
 100 messages" is not a fixed span of time. The stage therefore puts the day on a fixed clock: a grid
 point every 200 ms from midnight. At grid point `g` it takes the book of the last message published
 at or before `g` (`ts ≤ g`), so a point never contains anything from after `g`. Over the interval
-since the previous point, `(g − 200 ms, g]`, it adds four numbers: the sum of OFI (`net_ofi`), the sum
-of its absolute values (`absolute_ofi_sum`), the number of messages (`update_count`) and the age of
-the book state (`book_age_ms`). The last two describe Bybit's publication rate rather than the market
+since the previous point, `(g − 200 ms, g]`, it adds five numbers: the sum of OFI (`net_ofi`), the sum
+of its absolute values (`absolute_ofi_sum`), the sum of `OFI_deep` (`net_ofi_deep`), the number of
+messages (`update_count`) and the age of the book state (`book_age_ms`). The last two describe Bybit's publication rate rather than the market
 and are kept as diagnostics only.
 
 A point is usable only if all of this lies inside one block. It is marked unusable (block −1) if its
@@ -239,12 +264,14 @@ In the example:
 | 12:00:00.600 … 02.800 | m5 | – | – | – | – | −1: inside the silence |
 | 12:00:03.000 | m6 | – | – | – | – | −1: first point of block 42 |
 
+`net_ofi_deep` is stored too, but is left out here (it needs levels 1–9).
+
 The point at .600 shows the one property that depends on a later message. At .600 its book is only
 150 ms old; it becomes unusable because m6 turns out to arrive 2.55 s after m5. A later message can
 make a point unusable in this way, but it never changes a value.
 
 Stored for each grid point: the time, the block id, the 20 prices as integer ticks (order `ask_0,
-bid_0, ask_1, …`), the 20 sizes and the four interval numbers: 46 columns, one `.npy` file per column
+bid_0, ask_1, …`), the 20 sizes and the five interval numbers: 47 columns, one `.npy` file per column
 and day (section 1.2). Unusable points are stored too, so row `j` is always the grid point
 `first + j × 200 ms`. Nothing is normalised and nothing depends on a representation, so every
 experiment reads the same files.
@@ -261,6 +288,7 @@ other 18 price and 18 size columns are left out. `ts` is stored as int64 nanosec
 | 12:00:03.000 | −1 | 600002 | 600000 | 1.0 | 2.8 | NaN | NaN | −1 | −1 |
 
 An unusable point keeps its book but carries NaN or −1 in the interval columns, never 0.
+`net_ofi_deep.npy` is left out of this table for the same reason as above.
 
 **Stored: on disk.** One `.npy` file per column and day, read later as a memmap, so a batch reads
 only the rows it needs. Next to them the stage writes a per-day diagnostics file and, once, the
@@ -268,16 +296,18 @@ cache's `meta.json`:
 
 ```
 ~/hft-data/cache/features/<key>/
-  meta.json                     column names and order, tick, grid, depth, gap threshold
+  meta.json                     column names and order, tick, grid, depth, gap threshold,
+                                schema version (2)
   date=2026-06-01/              ts.npy  block.npy  price.npy  size.npy  net_ofi.npy
-                                absolute_ofi_sum.npy  update_count.npy  book_age_ms.npy
+                                absolute_ofi_sum.npy  net_ofi_deep.npy  update_count.npy
+                                book_age_ms.npy
   diag/2026-06-01.json          descriptive diagnostics of the day
 ```
 
 `<key>` is the runner's cache key: it changes when the `features` config, an input day or the code
-changes. A day takes about 81 MB. The real 2026-06-01 has 431,991 grid points, 431,990 of them
-usable, in one block, from 763,254 messages; its diagnostics file holds these counts and quantiles of
-the four interval columns.
+changes. A day takes about 83 MB (192 bytes per point). The real 2026-06-01 has 431,991 grid points,
+431,990 of them usable, in one block, from 763,254 messages; its diagnostics file holds these counts,
+quantiles of the five interval columns and of `top10_changes`, and the `deep_ofi_sums`.
 
 Code: `hft.features.grid.build_day`, `hft.features.stage`.
 
@@ -296,8 +326,8 @@ squares would lose precision.
 The numbers are kept for every representation an experiment may choose, in one pass:
 - prices in USD (`raw`), in ticks from the mid (`ticks`) and in bps from the mid (`bps`);
 - sizes in BTC (`raw`) and as `log(1 + size)` (`log1p`);
-- each auxiliary column: `mid_return`, `obi_l1`, `obi_l10`, `net_ofi`, `absolute_ofi_sum` and the two
-  diagnostics.
+- each auxiliary column: `mid_return`, `obi_l1`, `obi_l10`, `net_ofi`, `absolute_ofi_sum`,
+  `net_ofi_deep` and the two diagnostics.
 
 All 20 price columns share one mean and σ, and so do all 20 size columns, so the levels keep their
 order after scaling. Each auxiliary column has its own. The result is `stats/D.json`, a few kB a day.
@@ -305,7 +335,7 @@ order after scaling. Each auxiliary column has its own. The result is `stats/D.j
 Once every day is written, the stage merges D−5 … D−1 for every day and fails if the price or size σ
 is zero: a book that did not move for five days is a data error.
 
-**Output in the example.** The real statistics file of 2026-06-01 (5 of its 12 keys, rounded).
+**Output in the example.** The real statistics file of 2026-06-01 (5 of its 13 keys, rounded).
 Price and size keys count 20 values per usable point (431,990 × 20 = 8,639,800); auxiliary keys one.
 
 ```json
@@ -333,7 +363,7 @@ microseconds.
 
 Code: `hft.features.normalize` (`day_stats`, `stats_for`), `hft.features.stage`.
 
-### 2.6 Labels [planned, phase 4]
+### 2.6 Labels [built, phase 4]
 
 The label is what the model learns to predict: whether the mid rose, fell or stayed within a
 threshold over the next H seconds:
@@ -348,15 +378,22 @@ comes from a representation or a normalised value, so the target is the same wha
 experiment uses. A label exists only if `t` is usable and `t + H` lies in the same block and the same
 UTC day.
 
-In the example the mid is 60,000.05 at .200 and 60,000.10 at .400. With H = 5 s the label of the
-point at .200 would need the mid at 12:00:05.200, which lies in block 42: that point has no label.
-The same holds for every point of block 41 after 11:59:55.400, because its horizon would end after
-.400, the block's last usable point. Inside block 42 a label exists: if the mid were 60,000.10 at
-12:00:23.000 and 60,005.00 at 12:00:28.000, then r = 4.9 / 60,000.10 ≈ 0.82 bps, which is UP for a
-threshold of 0.5 bps.
+The comparison is exact: with `mid2 = ask_0 + bid_0` in ticks, `r > θ` is evaluated as
+`(mid2[t+H] − mid2[t]) × 10⁴ > θ × mid2[t]`; the inequalities are strict (`|r| = θ` is FLAT).
+`t + H` must lie in the same continuous run of `t`'s block.
 
-The developer sets H and θ from evidence measured on train days only (ADR 0003). The values above
-are only an illustration.
+In the example the mid is 60,000.05 at .200 and 60,000.10 at .400. With H = 600 s (the decided
+value) the label of the point at .200 would need the mid at 12:10:00.200, which lies in block 42:
+that point has no label. The same holds for every point of block 41 after 11:50:00.400, because its
+horizon would end after .400, the block's last usable point. Inside block 42 a label exists: if the
+mid were 60,000.10 at 12:00:23.000 and 60,130.00 at 12:10:23.000, then
+r = 129.9 / 60,000.10 ≈ 21.65 bps, which is UP for the threshold of 20 bps; at 60,100.00
+(≈ 16.65 bps) it would be FLAT.
+
+H = 600 s (3,000 steps) and θ = 20 bps were set at the phase-4 gate from the `label_report`
+evidence on train days (ADR 0003 A6): train 8.5 % DOWN, 83.1 % FLAT, 8.4 % UP. The real 2026-06-01
+has 51,158 DOWN, 336,750 FLAT, 41,082 UP and 3,001 points without a label (the last 3,000 points of
+the day and its first point).
 
 **Output in the example.** One label (int8) per grid point of the day, in the same order as the
 feature cache, so row `j` of the labels belongs to row `j` of the cache. Encoding: DOWN 0, FLAT 1,
@@ -367,41 +404,56 @@ grid point   .200  .400  .600 … 02.800  03.000  …  23.000
 y             −1    −1     −1      −1      −1   …     2
 ```
 
-**Stored: on disk** (proposed in ADR 0003 C4). One file per day, separate from the feature cache,
-so a new horizon or threshold rebuilds only the labels:
+**Stored: on disk** (ADR 0003 C4). One file per day, separate from the feature cache, so a new
+horizon or threshold rebuilds only the labels:
 
 ```
-~/hft-data/cache/labels/<key>/meta.json            horizon, threshold, encoding, class counts
+~/hft-data/cache/labels/<key>/meta.json            horizon, steps, threshold, grid, encoding; per day
+                                                   points, first ts and (not for test days) class counts
 ~/hft-data/cache/labels/<key>/date=2026-06-01/y.npy
 ```
 
-### 2.7 Samples [planned, phase 5]
+### 2.7 Samples [built, phase 5]
 
-A sample is one decision point `t` on one day. Its input is the window of the 100 grid points ending
-at `t` (20 s); its target is the label at `t`. A decision point is valid if the whole window and the
+A sample is one decision point `t` on one day. Its input is the window of the 1500 grid points
+ending at `t` (5 min, decided 2026-12-14; the paper uses 100, 20 s); its target is the label at `t`
+(ADR 0002 A20). A decision point is valid if the whole window and the
 horizon lie in one block and one UTC day and the label exists.
 
 Validation and test use every valid point, as a system deciding every 200 ms would. Training uses
-every fifth point (stride 5), with a new random offset in each epoch, so that over five epochs every
-point is used once (ADR 0003 A3). Only the days of the requested split are read, and the test days
+every fifth point (stride 5): in epoch `e` the points whose grid position since midnight is
+`offset(e)` modulo 5, that is, the points `offset × 200 ms` after each whole second. The offsets of
+each cycle of five epochs are a seeded permutation of 0–4, so every cycle uses every point exactly
+once (ADR 0003 A3, ADR 0005 A2). Only the days of the requested split are read, and the test days
 only by the final evaluation.
 
 In the example, the first usable point of block 42 is 12:00:03.200 (the point at 03.000 is its
 first point), so the first window of 100 points that fits ends at 12:00:23.000.
 
 **Output in the example.** An index of (day, row) pairs, where row is the decision point's row in
-the feature cache. If the day's first grid point is midnight, 12:00:23.000 is row 216,115:
+the feature cache. The real 2026-06-01 starts at its first message, so its first grid point is
+00:00:01.800 and 12:00:23.000 is row 216,106 (checked in the cache):
 
 ```
 day          row       decision point   window rows
-2026-06-01   216115    12:00:23.000     216016 … 216115
-2026-06-01   216120    12:00:24.000     216021 … 216120     (training: stride 5, offset 0)
+2026-06-01   216106    12:00:23.000     216007 … 216106     (training: offset 0, a whole second)
+2026-06-01   216111    12:00:24.000     216012 … 216111     (training: offset 0)
 ```
 
-**Stored: in memory only** (planned). The index is rebuilt from the block ids and the labels each
-time a dataset is created; it is cheap and depends on the stride and the epoch's offset.
+**Training order (ADR 0005 A8).** The points of an epoch are not shuffled over all train days at
+once: a random window touches a separate page of every column file, and with 37 GB of train days in
+24 GB of memory a global shuffle was disk-bound (5.3 hours per epoch of the data path, ADR 0005
+Measured). The train days are permuted from the run seed and the epoch and split into chunks of at
+most 64 days, as evenly as possible (452 days: 4 × 57 and 4 × 56). A chunk's days are read into RAM
+together, the epoch's points of those days are shuffled within the chunk, and then the next chunk
+replaces it. Each epoch still uses exactly the points its offset selects.
 
-### 2.8 From cache rows to model input [planned, phase 5]
+**Stored: in memory only.** The index is rebuilt from the block ids and the labels each time a
+dataset is created; the epoch's points are selected from it by the offset.
+
+Code: `hft.datasets.windows.WindowDataset` (`eval_points`, `train_points`, `train_chunks`).
+
+### 2.8 From cache rows to model input [built, phase 5]
 
 Only now, for the samples of one batch, are the model inputs computed from the window's cache rows:
 - **Level block.** The 40 level columns in the representation the experiment chose, ordered ask
@@ -412,12 +464,12 @@ Only now, for the samples of one batch, are the model inputs computed from the w
     window). At .400 it is 0.05 / 60,000.05 ≈ 8.3 · 10⁻⁷.
   - `obi_l1` and `obi_l10`, the size imbalance `(bid − ask) / (bid + ask)` at the best level and over
     10 levels. `obi_l1` at .200 is (2.5 − 0.5) / 3.0 = 0.67.
-  - `net_ofi` and `absolute_ofi_sum`, as stored.
+  - `net_ofi`, `absolute_ofi_sum` and `net_ofi_deep`, as stored.
 - **Scaling.** Every column is z-scored with day D's statistics from D−5 … D−1. For an auxiliary
   column σ is at least the column's floor, so an unusually quiet stretch cannot blow its values up.
 
-For one sample the output is a 100 × 40 level block and a 100 × K auxiliary block, where K is the
-number of chosen auxiliary columns (0 for the original DeepLOB). The functions are the ones that
+For one sample the output is a `W` × 40 level block and a `W` × K auxiliary block (`W` = 1500,
+K ≤ 6), where K is the number of chosen auxiliary columns (0 for the original DeepLOB). The functions are the ones that
 computed the statistics in 2.5, so the statistics and the inputs cannot disagree.
 
 **Output in the example.** The row of the grid point at .200 for an experiment with price `ticks`,
@@ -435,21 +487,29 @@ volume `log1p` and auxiliary columns `obi_l1` and `net_ofi`, scaled with the rea
 
 Neither floor binds here: `obi_l1`'s floor is 0.250 and `net_ofi`'s 0.088, both below the σ.
 
-A batch stacks such rows into float32 arrays: 100 rows per sample, 40 level columns and K auxiliary
+A batch stacks such rows into float32 arrays: `W` = 1500 rows per sample, 40 level columns and K auxiliary
 columns.
 
-**Stored: in memory only.** The inputs are computed for each batch and discarded after it. Nothing
-normalised is ever written to disk.
+**Stored: in memory only.** Nothing normalised is ever written to disk. In training, loading a chunk
+computes every row of its days once and holds the result in RAM (about 5 GB for 57 days,
+read-only); a batch only gathers its windows from it (ADR 0005 A10), bitwise the same as computing
+each window on its own. In evaluation the inputs are computed per batch from the memmaps in time
+order and discarded after it (phase 7 moves evaluation to chunks of consecutive days). Training batches
+are prepared on a pool of threads that share the chunk and are handed out in order, so the result
+does not depend on the thread count (ADR 0005 A9).
 
-Code: `hft.features.represent` and `hft.features.normalize.zscore` (built and tested); the dataset
-that calls them is planned.
+Code: `hft.datasets.windows.WindowDataset.read`, which calls `hft.features.represent` and
+`hft.features.normalize.zscore` and returns a `Batch` (level block, auxiliary block, `y`, `ts`);
+`load_chunk` for the training chunk (the same functions, once per row);
+`hft.datasets.producer.produce` for the threads.
 
 ### 2.9 Models and evaluation [planned, phases 6–8]
 
 DeepLOB and the baselines turn each sample into class probabilities. Every prediction keeps its own
 day and grid time, so it is matched to its label and to prices by time, never by position. Metrics
-are computed per split and per day. The backtest buys at the ask, sells at the bid, and pays fees and
-latency.
+are computed per split and per day, and every model also reports calibration per class (decision 27,
+ADR 0002 A21). The backtest buys at the ask, sells at the bid, and pays fees and latency; the fee is
+Bybit's spot taker fee, 0.1 % per side (ADR 0003 A5).
 
 **Output in the example.** One prediction per decision point (the probabilities are made up):
 
@@ -474,12 +534,12 @@ The file format of the predictions is set in phase 7.
 |---|---|---|---|
 | 2.1 Ingest | one row per message, `valid`, `segment` | store, Parquet | built |
 | 2.2 Blocks | block id per row | memory | built |
-| 2.3 OFI | OFI per message | memory | built |
-| 2.4 Grid | 46 columns per 200 ms point | feature cache, `.npy` | built |
+| 2.3 OFI | OFI and `OFI_deep` per message | memory | built |
+| 2.4 Grid | 47 columns per 200 ms point | feature cache, `.npy` | built |
 | 2.5 Statistics | count, mean, M2 per representation | `stats/D.json` | built |
-| 2.6 Labels | DOWN / FLAT / UP per grid point | label cache, `.npy` | phase 4 |
-| 2.7 Samples | (day, row) of each decision point | memory | phase 5 |
-| 2.8 Model input | 100 × 40 and 100 × K per sample | memory | phase 5 |
+| 2.6 Labels | DOWN / FLAT / UP per grid point | label cache, `.npy` | built |
+| 2.7 Samples | (day, row) of each decision point | memory | built |
+| 2.8 Model input | `W` × 40 and `W` × K per sample | memory | built |
 | 2.9 Models and evaluation | predictions, metrics, P&L | run directory | phases 6–8 |
 
 Where this differs from the hypothesis:
@@ -500,18 +560,18 @@ Where this differs from the hypothesis:
 - **Per kind [decided, decision 14; statistics built].** One mean/std for all 20 prices and one for all
   20 sizes, so the ladder of levels survives scaling. Every auxiliary column has its own.
 - **Statistic keys [built]:** `price:raw`, `price:ticks`, `price:bps`, `size:raw`, `size:log1p`, and
-  `aux:<column>` for each of the 7 auxiliary columns.
+  `aux:<column>` for each of the 8 auxiliary columns.
 - **Zero σ [built]:**
   - the level block fails the `features` stage if σ over D−5 … D−1 is 0 or not finite;
-  - auxiliary columns use `max(σ, floor)` [decided, applied in phase 5].
-- **Floors [decided, ADR 0002 A18]:** for each of the five model auxiliary columns, half of its
+  - auxiliary columns use `max(σ, floor)` [built, applied when samples are read].
+- **Floors [decided, ADR 0002 A18]:** for each of the six model auxiliary columns, half of its
   smallest 5-day rolling σ on train days. The floor is not added; it never binds on train.
   - Values from the full run: `mid_return` 5.6·10⁻⁶, `obi_l1` 0.250, `obi_l10` 0.176, `net_ofi`
-    0.088 BTC, `absolute_ofi_sum` 0.078 BTC.
+    0.088 BTC, `absolute_ofi_sum` 0.078 BTC, `net_ofi_deep` 0.179 BTC.
   - Values chosen once from data, such as floors and thresholds, come from train only
     (`.claude/rules/data-separation.md`).
 
-## 4. Configuration of an experiment [decided, built in phase 5]
+## 4. Configuration of an experiment [built, phase 5: the `dataset` config section, ADR 0005]
 
 | Setting | Options | Note |
 |---|---|---|
@@ -519,25 +579,30 @@ Where this differs from the hypothesis:
 | `volume` | `raw`, `log1p` | |
 | `aux` | any subset of `mid_return`, `obi_l1`, `obi_l10`, `net_ofi`, `absolute_ofi_sum`, `net_ofi_deep` | `()` = the original DeepLOB; `update_count` and `book_age_ms` are refused |
 
+The same section holds the settings shared by every experiment: `window` (100), `train_stride` (5),
+`train_chunk_days` (64, ADR 0005 A8) and the six σ floors.
+
 The level block always keeps the layout `[ask_p, ask_s, bid_p, bid_s]` × 10 levels (decision 8).
 Representations are never combined in one tensor.
 
 ## 5. Answers to the verification questions
 
 1. **What is persisted.** The order book store (1.1) and, since phase 3, the feature cache with its
-   statistics, diagnostics and the feature report (1.2). Both live under `~/hft-data`, outside the
-   repo. [built]
+   statistics, diagnostics and the feature report (1.2), and, since phase 4, the label evidence and
+   the label cache (1.3). All live under `~/hft-data`, outside the repo. [built]
 2. **Built or planned.**
    - Built: ingest, store, block ids, OFI, grid cache, statistics, feature report, splits module,
-     the runner's input identity.
-   - Planned: labels (phase 4), sample index and per-batch transformation (phase 5), models
-     (phase 6), training, evaluation and ablation (phase 7), backtest (phase 8).
+     the runner's input identity, the label evidence (`label_report`) and the labels (phase 4),
+     the sample index, the row transformation and the batch reading (phase 5).
+   - Planned: models (phase 6), training,
+     evaluation and ablation (phase 7), backtest (phase 8).
 3. **Sufficient and representation-independent.** Yes, for every planned experiment: three price
-   and two volume representations, five model auxiliary columns, labels for any horizon, and R1. The
+   and two volume representations, six model auxiliary columns, labels for any horizon, and R1. The
    cache depends only on the grid, the depth and the gap threshold, which are part of its key. A new
-   per-message aggregate, for example a multi-level OFI, would need a rebuild of about 2 minutes.
+   per-message aggregate needs one rebuild of about 2.5 minutes, as `net_ofi_deep` did (decision 26).
 4. **Missing, redundant or wrongly named columns.** None are missing. Four redundant columns are
-   dropped and two names corrected (1.3). Two columns are diagnostics only.
+   dropped and two names corrected (1.4). Two columns are diagnostics only. `net_ofi_deep` was added
+   after this review (decision 26).
 5. **Order.** Correct as in section 2. Checks on the built code:
    - the validity review recomputed 3,000 random grid points per day from raw rows, with 0
      mismatches;
@@ -549,9 +614,13 @@ Representations are never combined in one tensor.
      precision.
    - Leakage: none. Representations work within a row, `mid_return` uses the previous point of the
      same block, and the statistics come from D−5 … D−1.
-   - Overhead: elementwise work per batch, negligible next to DeepLOB. The one open risk is random
-     memmap reads from disk when the train days exceed memory; phase 5 measures throughput before
-     any optimisation.
+   - Overhead: elementwise work once per row of a loaded chunk. The risk of random memmap reads
+     from disk was real: a global shuffle needed 5.3 hours per epoch of the data path. Training
+     therefore reads chunks of 64 days preloaded into RAM (ADR 0005 A8). The threads scaled poorly
+     at `W` = 100 (A9's measurement), so the rows of a chunk are normalised once and a batch only
+     gathers (A10): about 12× faster; at `W` = 1500 an epoch's data path takes about 15 minutes on
+     one thread and 5.5 on four. The training time per run is measured in phase 6 (ADR 0002
+     A20).
 7. **Original intention of decision 23.** Yes: one un-normalised cache, representations and z-score
    on demand, and small statistics files, with no per-experiment normalised datasets. It is simpler
    than first proposed: no stored mid or derived auxiliary columns, `.npy` instead of Parquet, and
@@ -559,8 +628,12 @@ Representations are never combined in one tensor.
 
 ## 6. Still open (not about storage)
 
-- **Horizon candidates and threshold:** set at the phase-4 gate from train evidence.
-- **Decision 19:** stride and per-epoch offset (proposed).
-- **Decision 20:** window length and multi-scale input (proposed).
-- **Decision 11:** fees, latency and sizing.
+- **Horizon and threshold:** decided at the phase-4 gate, 600 s and 20 bps (ADR 0003 A6); revisit
+  only after the ablation (ADR 0002 C4).
+- **Decision 19:** decided (ADR 0003 A3): stride 5 with a seeded per-epoch offset in training, every
+  point in evaluation; built in phase 5.
+- **Decision 32:** the thread count and queue depth of batch preparation: 4 and 8 since
+  2026-12-15, from the phase-5 thread measurement; the phase-6 timing confirms them (ADR 0005 A9).
+- **Decision 11:** fee decided (0.1 % per side, 20 bps round trip, ADR 0003 A5); latency, sizing and
+  streak length open.
 - **Decision 24:** margin, confidence level and block length, asked in the E0 plan.

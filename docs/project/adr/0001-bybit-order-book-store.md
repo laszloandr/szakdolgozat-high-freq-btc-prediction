@@ -59,12 +59,12 @@ Bybit publishes a free archive of its spot order book: one zip per UTC day, JSON
   - 29 days have more than one segment, at most 4 (2025-06-17).
 - **The push grid changes within the period.** It is 200 ms (≈430k rows a day) until 2026-03-18
   and 100 ms (≈800–860k rows a day) from 2026-03-19. A grid interval without a book change produces
-  no row. Row counts are therefore not durations. Phase 3 must settle decision 13, which is still
-  open; the recommendation is to resample to a fixed grid of at least 200 ms.
+  no row. Row counts are therefore not durations. Decision 13 was settled on 2026-12-06: one fixed
+  200 ms grid, as-of the last row with `ts ≤ g` (ADR 0002 A1).
 - **The conversion choices are final.** Re-converting with more than 10 levels or another layout
   needs a new download (39 GB, roughly 1.5 h).
-- **Decision 7's old values no longer apply.** Window 100, horizon ≈100 ticks and stride 5 assumed
-  Binance at ~6.3 rows/s and must be recalibrated.
+- **Decision 7's old values no longer apply.** They assumed Binance at ~6.3 rows/s and were
+  recalibrated on the 200 ms grid (ADR 0002 A2 and A20, ADR 0003 A6).
 - **The archive has no trades.** Traded volume needs a second source (decision 12).
 - **The archive can change.** Each day's etag and sha256 are recorded in its manifest.
 

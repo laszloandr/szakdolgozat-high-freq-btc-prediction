@@ -111,3 +111,9 @@ def test_stage_declaring_an_unset_section_is_rejected(tmp_path):
     cfg = Config(run=RunConfig(name="t", seed=0, data_root=tmp_path, device="cpu"))
     with pytest.raises(RunnerError, match="features"):
         execute(cfg, [Stage("f", lambda ctx: None, config_sections=("features",))])
+
+
+def test_negative_seed_rejected(tmp_path):
+    # the seeded sampling (numpy SeedSequence) refuses negative seeds; fail before any work
+    with pytest.raises(ConfigError, match="seed"):
+        load_config(write(tmp_path, VALID.format(root=tmp_path).replace("seed: 1", "seed: -1")))

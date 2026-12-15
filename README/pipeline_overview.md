@@ -1,3 +1,6 @@
+> **Outdated (original thesis notes at `490027e`).** Not a description of the current pipeline; see
+> `README.md`, `docs/project/` and ADR 0002 A15. Checked or deleted in phase 10.
+
 ### I. Data collection - 0_lakeapi.ipynb
 
 This script pulls raw order-book snapshots using **`lakeapi`** rather than native exchange endpoints.

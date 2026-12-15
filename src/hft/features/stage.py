@@ -255,7 +255,6 @@ FEATURES = Stage(
         "hft.features.represent",
         "hft.features.normalize",
         "hft.data.gaps",
-        "hft.config",
     ),
     data_key=input_identity,
 )

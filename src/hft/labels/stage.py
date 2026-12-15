@@ -72,6 +72,5 @@ LABELS = Stage(
         "hft.features.stage",
         "hft.features.represent",
         "hft.datasets.splits",
-        "hft.config",
     ),
 )

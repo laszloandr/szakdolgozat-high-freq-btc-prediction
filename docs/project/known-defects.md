@@ -6,31 +6,34 @@ the code does not match the description, stop and tell the user.
 
 D1–D13 were checked against the code in `discovery-report.md`. Where that report contradicted an
 entry, the entry has been corrected (D4, D6, D8, D9, D13). D14–D18 are defects that the report found
-and this list had missed. The Phase column refers to `implementation-plan.md` §4.
+and this list had missed. D19 was found in the 2026-12-08 check against the paper (ADR 0002 A15). D20 was found by the
+phase-5 validity review (2026-12-13, ADR 0005 C).
+The Phase column refers to `implementation-plan.md` §4.
 
 ## Status
 
 | ID | Title | Severity | Phase | Status |
 |---|---|---|---|---|
-| D1 | Normalisation looks ahead | critical | 3, 5 | in progress (phase 3: `stats_for(D)` merges D−k…D−1 only, with perturbation tests; applied when samples are read in phase 5) |
-| D2 | Labels computed from z-scored prices | critical | 4 | done (phase 4: `hft.labels.forward` takes integer half-ticks and block ids only; acceptance tests in `tests/test_labels.py`) |
-| D3 | Windows and horizons ignore gaps and irregular sampling | high | 2, 3, 5 | in progress (phase 2: per-day gap counts, `segment` and `valid` in the ingest; phase 3: block ids and the 200 ms grid with the edge rule; windows in phase 5) |
-| D4 | No embargo; validation doubles as test | high | 5, 7 | open |
-| D5 | Label threshold was only ever applied to z-scores | high | 4 | done (phase 4: legacy α in config as a comment; `label_report` evidence from train days, run `20261212T120755Z-0554c0`; the developer set 20 bps at 10 minutes on 2026-12-12, ADR 0003 A6) |
+| D1 | Normalisation looks ahead | critical | 3, 5 | in progress (phase 3: `stats_for(D)` merges D−k…D−1 only, with perturbation tests; phase 5: applied by `WindowDataset` once per row of a loaded chunk, or per window from the memmaps, both through one function and bitwise equal (ADR 0005 A10), equal to a direct computation, rows after `t` and later days change nothing; phase-5 validity reviews passed, ADR 0005 C–F; closed with the phase-5 merge) |
+| D2 | Labels computed from z-scored prices | critical | 4 | done (phase 4, PR #6: `hft.labels.forward` takes integer half-ticks and block ids only; acceptance tests in `tests/test_labels.py`) |
+| D3 | Windows and horizons ignore gaps and irregular sampling | high | 2, 3, 5 | in progress (phase 2: per-day gap counts, `segment` and `valid` in the ingest; phase 3: block ids and the 200 ms grid with the edge rule; phase 4: labels are −1 when the horizon leaves the block or the day; phase 5: `WindowDataset` keeps every window in one continuous run of one block, acceptance tests in `tests/test_windows.py` and `tests/test_chunks.py`; phase-5 validity reviews passed, ADR 0005 C–F; closed with the phase-5 merge) |
+| D4 | No embargo; validation doubles as test | high | 5, 7 | in progress (phase 5: embargo check in config, no train window or horizon reaches the embargo, test guard on the dataset, AST guard on `allow_test`; phase 7: model selection on val, `eval --final`) |
+| D5 | Label threshold was only ever applied to z-scores | high | 4 | done (phase 4, PR #6: legacy α in config as a comment; `label_report` evidence from train days, run `20261212T120755Z-0554c0`; the developer set 20 bps at 10 minutes on 2026-12-12, ADR 0003 A6) |
 | D6 | Backtest ignores costs, spread, latency | high | 8 | open |
 | D7 | Raw files overlap; `origin_time` unreliable | medium | 2 | superseded (the lakeapi/Binance source is gone; the Bybit ingest writes one file per day with `ts` as the clock and sequence checks) |
 | D8 | Import-time CUDA side effects and CUDA-only code paths | blocker on macOS | 1, 6 | in progress (phase 1: `hft.device`, import-silence and forbidden-pattern tests; DeepLOB forward pass in phase 6) |
 | D9 | Duplicated and dead code, hard-coded paths | medium | 0, 1 | in progress (phase 0: duplicate and nested directory removed; phase 1: all paths from `run.data_root`, acceptance test in `tests/test_hygiene.py`; the old root scripts keep their paths until they are moved) |
 | D10 | No config, no seeds, no tests; docs and code disagree | medium | 1, 6, 7 | in progress (phase 1: validated config, `set_seed`, tests; reproducibility acceptance test in phase 7) |
 | D11 | Artefacts in git; plots embed every tick | medium | 0, 9 | in progress (phase 0: artifacts untracked; phase 1: test that no tracked file exceeds 1 MB; plots in phase 9) |
-| D12 | Documentation describes a WSL/RAPIDS setup | low | 0, 10 | in progress (short README in phase 0) |
+| D12 | Documentation describes a WSL/RAPIDS setup | low | 0, 10 | in progress (phase 0: short README; phase 1: setup and smoke run in the README; full docs in phase 10) |
 | D13 | Validation round-trips through a temp parquet and couples to the training loader | medium | 7 | open |
-| D14 | Predictions are permuted in time and stamped one window early | critical | 7 | open |
-| D15 | float16 storage makes raw prices infinite | high | 3, 4 | done (phase 3: cache prices as int32 ticks, sizes float32, mid float64 from ticks; phase 4: labels from int64 half-ticks) |
+| D14 | Predictions are permuted in time and stamped one window early | critical | 5, 7 | in progress (phase 5: every sample carries its decision time `ts[j]`, label/feature alignment checked; phase 7: `Predictions`, sequential evaluation) |
+| D15 | float16 storage makes raw prices infinite | high | 3, 4 | done (phase 3: cache prices as int32 ticks, sizes float32, mid float64 from ticks; phase 4, PR #6: labels from int64 half-ticks) |
 | D16 | Evaluation parameters are not bound to the trained model | medium | 6, 7 | open |
 | D17 | Failures are swallowed and output looks complete | medium | 1 (rule), all | in progress (phase 1: runner records failures and writes no output; hygiene test forbids swallowed exceptions and global warning filters) |
 | D18 | Feature column layout is implicit | low | 3, 6 | in progress (phase 3: layout fixed in `represent.level_block`, columns written to `meta.json`; model check in phase 6) |
 | D19 | DeepLOB differs from the paper: no temporal convolutions | high | 6 | open (fix decided 2026-12-08, decision 25) |
+| D20 | The backtest's signal set would depend on label existence (look-ahead by selection) | high | 8 | open (found by the phase-5 validity review, 2026-12-13) |
 
 Update the Status column (`open` → `in progress` → `done (<commit>)`) at the end of each phase.
 
@@ -46,7 +49,7 @@ kept, so the first days of a file are scaled with the mean and std of days that 
 **Required behaviour.** Statistics for day `D` use days strictly before `D` (`data-contract.md`,
 "Causal normalisation"). Granularity is the day, not the file. Warm-up days produce no features.
 
-**Acceptance tests (`tests/invariants/test_normalisation_causal.py`).**
+**Acceptance tests (`tests/test_causality.py`, `tests/test_normalize.py`).**
 - Build 8 synthetic days. Compute features. Multiply all prices of day 6 onward by 10. Features of days
   ≤ 5 are bit-identical.
 - Statistics for day `D` equal a direct computation over days `D-k..D-1`.
@@ -106,7 +109,8 @@ guarded (`evaluation-protocol.md`). Model selection on val only.
 
 **Acceptance tests.**
 - No timestamp used by any train sample (window or horizon) is within the embargo or later.
-- `loader.days(Split.TEST)` and `loader.windows(Split.TEST, …)` raise without `allow_test=True`.
+- `hft.datasets.splits.days(cfg, Split.TEST)` and the phase-5 `WindowDataset` for `Split.TEST` raise
+  without `allow_test=True`.
 - A grep-style test asserts `allow_test=True` appears only in the `eval --final` code path.
 
 ## D5 — Label threshold was only ever applied to z-scores
@@ -119,9 +123,10 @@ put nearly every sample in one class.
 produce the evidence described in `evaluation-protocol.md` ("Label") on the train split and present it. The
 user sets the value. Do not start training runs meant as results before that.
 
-**Acceptance.** A short report in the run directory of the labels stage: distribution of `|r|` at the
-configured horizon, class balance for a range of candidate thresholds, median spread in the same
-units — all from train days only (assert no val/test day is read).
+**Acceptance.** A short report of the `label_report` stage (`cache/label_report/<key>/report.md` and
+`report.json`): distribution of `|r|` at the configured horizon, class balance for a range of
+candidate thresholds, median spread in the same units — all from train days only (assert no val/test
+day is read).
 
 ## D6 — Backtest ignores costs, spread and latency
 
@@ -272,13 +277,13 @@ source day file; shuffling batch order does not change the saved output.
 **Impact.** Every trading number in the old README and notebook is unrelated to the model.
 
 **Required behaviour.**
-- The dataset returns the decision timestamp (the `received_time` of the window's last row) with
-  each sample.
+- The dataset returns the decision timestamp (the `ts` of the window's last grid point) with each
+  sample.
 - `Predictions` requires `ts`.
 - Evaluation iterates val and test sequentially.
 - Nothing is aligned by position.
 
-**Acceptance tests (`tests/invariants/test_prediction_alignment.py`).**
+**Acceptance tests (phase 7, in `tests/`).**
 - Each saved prediction's `ts` equals the timestamp of the last row of its input window.
 - Saved predictions are identical under two different train-shuffle seeds for the same model weights,
   and under shuffled batch order.
@@ -294,7 +299,8 @@ loss. Moving the labels to raw mid (D2) inside this loader would turn every 2025
 
 **Acceptance tests.**
 - A label computed at a price of 90,000 is finite and correct.
-- The mid used for labels is float64 (computed from the cached level-0 ticks).
+- The mid used for labels is exact: twice the mid as int64 half-ticks from the cached level-0 ticks
+  (ADR 0003 C7); the return comparison runs in float64.
 - The hygiene grep finds no `float16`.
 
 ## D16 — Evaluation parameters are not bound to the trained model
@@ -337,11 +343,11 @@ adjacent levels on the **same side**, not bid with ask at the same level. `READM
 says "adjacent bid/ask levels". The original DeepLOB layout is `[ask_p, ask_v, bid_p, bid_v]` per
 level.
 
-**Required behaviour.** The layout is an explicit, named feature-set setting, chosen by the user
-(decision 8 in `implementation-plan.md`). The feature writer asserts it and records it in `meta.json`.
+**Required behaviour.** The layout is fixed by decision 8 (per level `[ask_p, ask_s, bid_p, bid_s]`)
+in `represent.level_block`. The feature writer asserts it and records it in `meta.json`.
 
-**Acceptance test.** The column order in a built feature cache equals the configured layout. A model
-refuses a cache with a different layout.
+**Acceptance test.** The column order in a built feature cache equals the decision-8 layout recorded
+in `meta.json`. A model refuses a cache with a different layout.
 
 ## D19 — DeepLOB differs from the paper: no temporal convolutions
 
@@ -360,3 +366,22 @@ with length-preserving zero padding. Filter counts (16) and the three-branch Inc
 the time length at every stage. Changing input step `j` changes the convolution output only within
 the receptive field of the six stacked, padded 4×1 kernels, as computed from the padding, and never
 outside the window.
+
+## D20 — The backtest's signal set would depend on label existence (look-ahead by selection)
+
+**Evidence.** Found by the phase-5 validity review (2026-12-13), not in the original code. A valid
+decision point of `WindowDataset` requires `y[j] ≠ −1`, that is, the next horizon (10 minutes)
+stays in the same block and the same UTC day. Whether a gap, a Bybit restart or a resync comes in
+the next 10 minutes is not known at `ts[j]`. For classification metrics this only defines the
+labelled population (no outcome is used to select it), which is acceptable and is stated in the
+reports. A backtest that trades only on these points, however, never opens a position in the 10
+minutes before a gap or a segment change: selection on future information in the P&L.
+`evaluation-protocol.md` said the backtest uses the same set "as a live system would".
+
+**Required behaviour.** The backtest's signal points depend on the window only: `block[j] ≥ 0` and
+the window `j−W+1 … j` in one continuous run of one block, without the label condition. Metric
+reports state the labelled population (every labelled decision point).
+
+**Acceptance test (phase 8).** A point whose horizon contains a segment change, but whose window
+does not, still produces a signal in the backtest.
+

@@ -8,9 +8,20 @@ the signal in a backtest that includes costs. A result is a set of metrics produ
 
 This project follows the lightweight data science framework in `.claude/` (see `.claude/README.md`).
 
-**State.** Refactoring in progress (`docs/project/implementation-plan.md`). The root `*.py` and
-`*.ipynb` files are the original, defective pipeline. They are moved into `src/hft/` phase by phase
-(`docs/project/file-map.md`). Old metrics are invalid and are never used as targets or sanity checks.
+**State.** Refactoring in progress (`docs/project/implementation-plan.md`): phases 0–4 done (PRs
+#1–#6, the last merged 2026-12-12); phase 5 (windows, sample reading, z-score) is built on
+`refactor/phase-5-windows` (ADR 0005): caches rebuilt under the new keys (byte-identical), the
+data path measured, the validity review passed; the chunked-shuffle measurement
+(`hft bench-chunks`, decision 31) is done, and training will read chunks of 64 preloaded days
+(decision 29 amended, ADR 0005 A8) on several threads (decision 32, A9); both are built and passed
+their validity review (ADR 0005 D); the thread measurement (run `20261214T163504Z-576a6f`) showed
+poor scaling, so a loaded chunk is normalised once per row and a batch only gathers its windows
+(A10, bitwise the same samples, about 12× faster); the rerun at `W` = 1500 (run
+`20261214T232441Z-b26595`) shows the threads scaling (4 threads about 3×, 8 little more); the
+config holds 4 threads and queue depth 8 as phase 6's starting values.
+The root `*.py` and `*.ipynb` files are the original, defective pipeline. They are moved into
+`src/hft/` phase by phase (`docs/project/file-map.md`). Old metrics are invalid and are never used
+as targets or sanity checks.
 
 ## Use case
 
@@ -20,7 +31,8 @@ This project follows the lightweight data science framework in `.claude/` (see `
   backtest P&L net of fees, spread and latency against buy-and-hold
   (`docs/project/evaluation-protocol.md`).
 - **Machine limits:** one MacBook (Apple Silicon, 24 GB). Native PyTorch on MPS or CPU, no CUDA.
-  Process at most one day of data in memory at a time.
+  Process at most one day of the order book store in memory at a time; training holds one chunk
+  of 64 days of the feature cache (about 5 GB, ADR 0005 A8).
 
 ## Stages
 
@@ -28,7 +40,7 @@ This project follows the lightweight data science framework in `.claude/` (see `
 |---|---|---|
 | Ingestion | built (phase 2) | `hft ingest`: Bybit archive, per day download → convert → verify → cleanup; full period ingested 2026-12-06 (583 days, ADR 0001) |
 | Quality validation | built (phases 2–3) | per-day integrity checks (warn/fail) and sequence validity in the ingest; block ids from gaps, `segment` and `valid` (`hft.data.gaps`) |
-| Transformation | features built (phase 3), labels built (phase 4) | `features` stage: 200 ms as-of grid cache, per-message OFI and interval aggregates, per-day statistics for every representation; `feature_report` stage: regime and σ evidence from train days; representations and the z-score are applied when samples are read (phase 5); `label_report` stage: horizon and threshold evidence from train days; `labels` stage: labels from raw mid in integer half-ticks, 10 minutes and 20 bps (ADR 0003 A6) |
+| Transformation | features built (phase 3), labels built (phase 4) | `features` stage: 200 ms as-of grid cache, per-message OFI and interval aggregates, per-day statistics for every representation; `feature_report` stage: regime and σ evidence from train days; representations and the z-score are applied when samples are read (phase 5); `label_report` stage: horizon and threshold evidence from train days; `labels` stage: labels from raw mid in integer half-ticks, 10 minutes and 20 bps (ADR 0003 A6); `hft.datasets.windows.WindowDataset`: valid windows, decision-19 sampling, representation and z-score per batch (phase 5, ADR 0005) |
 | Algorithm execution | planned (phases 6–7) | `Forecaster` interface, baselines, DeepLOB |
 | Evaluation | planned (phases 7–8) | metrics per day; cost-aware backtest |
 | Analysis and visualisation | planned (phase 9) | reports built from run artifacts |
@@ -64,7 +76,10 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 | Run the whole pipeline | `uv run hft run --config configs/<name>.yaml` |
 | Smoke run (synthetic days, seconds) | `./scripts/smoke` |
 | Run one step / a section | `uv run hft run --config … --from <stage> --to <stage>` |
-| List, show, compare runs | `uv run hft runs list`, `… runs show <id>`, `… runs diff <a> <b>` |
+| List, show, compare runs | `uv run hft runs list --config …`, `… runs show <id> --config …`, `… runs diff <a> <b> --config …` |
+| Data-path throughput (minutes; a tracked run) | `uv run hft bench-data --config configs/bybit-spot-btcusdt.yaml` |
+| Chunked-shuffle measurement (hours with the full matrix; the user runs it) | `uv run hft bench-chunks --config configs/bybit-spot-btcusdt.yaml` |
+| Thread measurement of batch preparation (about 1–1.5 hours; the user runs it) | `uv run hft bench-threads --config configs/bybit-spot-btcusdt.yaml` |
 | Ingest the order book (hours; the user runs it) | `uv run hft ingest run --config configs/bybit-spot-btcusdt.yaml` |
 | Ingest one component | `uv run hft ingest download\|convert\|verify --config … --date D`, `… cleanup [--date D] [--dry-run]` |
 | Per-day ingest status | `uv run hft ingest report --config …` |
@@ -73,12 +88,12 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 
 | What | Where |
 |---|---|
-| Code | `src/hft/` (runner in `src/hft/runner/`, stage list in `src/hft/pipeline.py`) |
+| Code | `src/hft/` (runner in `src/hft/runner/`, stage list in `src/hft/pipeline.py`, one config section per module in `src/hft/sections/`) |
 | Tests | `tests/` (shared helpers in `tests/helpers.py`; synthetic book days in `tests/book_factory.py`) |
 | Configuration | `configs/` (`smoke.yaml`: synthetic days written by `scripts/smoke`, `data_root: .smoke`) |
 | Input data (immutable) | `<data_root>/lob/bybit-spot-BTCUSDT/` (`~/hft-data`), outside the repo and outside cloud-synced folders |
 | Raw archive files (transient) | `ingest.raw_dir` (`~/data/lob-raw`); deleted once their day is verified |
-| Stored intermediate results | `<data_root>/cache/<stage>/<key>/` (for example the feature cache, about 48 GB for the full period) |
+| Stored intermediate results | `<data_root>/cache/<stage>/<key>/` (for example the feature cache, about 45 GiB (48 GB) for the full period, 47 columns) |
 | Runs | `<data_root>/runs/<run_id>/` |
 | Notebooks | viewers over finished runs only, committed without outputs |
 | Old reference code and artifacts | `legacy/` (artifacts there are local only and ignored by git) |
@@ -89,7 +104,8 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 - Rows with `valid = false` are never used as inputs or labels; a window or horizon never crosses a
   `segment` boundary (Bybit service restart or resync).
 - Normalisation statistics for day D come only from days before D (D1).
-- Labels come from raw Float64 mid over a time horizon. They never come from features (D2, D15).
+- Labels come from the raw mid (exact int64 half-ticks from the level-0 ticks; float input is
+  refused, ADR 0003 C7) over a time horizon. They never come from features (D2, D15).
 - Windows and horizons never span a gap (D3).
 - Splits are by date with an embargo. Only `hft eval --final` may evaluate on the test split (D4);
   the causal feature cache and descriptive diagnostics cover every day, and no modelling choice uses
@@ -113,7 +129,7 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 ## Documentation
 
 - `docs/project/implementation-plan.md`: phases, dependencies, risks, acceptance criteria, decisions
-- `docs/project/known-defects.md`: defects D1–D18 with required behaviour and acceptance tests
+- `docs/project/known-defects.md`: defects D1–D19 with required behaviour and acceptance tests
 - `docs/project/discovery-report.md`: verified review of the original code at `490027e`
 - `docs/project/local-pipeline-requirements.md`: what the pipeline must do, and what it deliberately
   does not do
@@ -121,17 +137,21 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 - `docs/project/bybit-format-notes.md`: the observed format of the Bybit archive
 - `docs/project/adr/`: architecture decision records (0001: Bybit source and per-message store;
   0002: time grid, normalisation, input representations and the ablation framework;
-  0003: labels, decision points and the threshold evidence)
+  0003: labels, decision points and the threshold evidence; 0004: toolchain and process decisions; 0005: the windowed dataset, sample reading and the
+  data-path measurement)
 - `docs/project/evaluation-protocol.md`: splits, labels, metrics, baselines, backtest rules
 - `docs/project/file-map.md`: which original file becomes which module
 - `docs/project/modelling-logic.md`: the whole target flow from order book to result, step by step
 - `docs/project/feature-storage.md`: what is persisted (store, feature cache) and the verified
   pipeline order
+- `docs/notes/phase-N.md`: the developer's per-phase summaries for Obsidian, in Hungarian (the one
+  exception to English repo files); they summarise the ADRs and runs and decide nothing
 
 ## Decisions that belong to the developer
 
 All decisions are listed in `docs/project/implementation-plan.md` §6; those behind the features and
-the experiments are also in ADR 0002, those behind the labels in ADR 0003.
+the experiments are also in ADR 0002, those behind the labels in ADR 0003, and the toolchain and
+process decisions (1–3, 5, Python 3.14 of 7, the batch part of 10) in ADR 0004.
 
 Decided so far:
 - on 2026-12-05: data range, data root, clock and ingest gap threshold;
@@ -155,19 +175,39 @@ Decided so far:
 - on 2026-12-12: the σ floor of `net_ofi_deep`, 0.179 BTC (A18 rule); its ablation experiment E8
   and the feature-report evidence (ADR 0002 C2, C3); the label stages, storage and candidate
   thresholds (ADR 0003 C1–C7); the trading fee: Bybit spot taker, 0.1 % per side, 20 bps a round
-  trip (11, ADR 0003 A5); a 5-minute window as the candidate, set from the phase-6 timing (20,
+  trip (11, ADR 0003 A5); a 5-minute window as the candidate (decided 2026-12-14) (20,
   ADR 0002 A20); at the phase-4 gate, horizon 10 minutes and threshold 20 bps, the round-trip fee (ADR 0003 A6);
   they may be revisited only after the ablation (ADR 0002 C4); every evaluated model reports the
-  calibration of its probabilities (27, ADR 0002 A21).
+  calibration of its probabilities (27, ADR 0002 A21); one module per config section, so a new
+  section rebuilds no cache (28); the training offset is a seeded permutation per cycle of stride
+  epochs (19 clarified); `W` = 100 in config (1500 since 2026-12-14); the six σ floors in config,
+  rounded as recorded (ADR 0005 A1–A4);
+- on 2026-12-13: one `dataset` config section and a global shuffle (29); the data-path measurement
+  `hft bench-data` with its settings (30); the chunked-shuffle measurement `hft bench-chunks` with
+  an 8 GB chunk-memory budget (31) (ADR 0005 A5–A7); from its full run, decision 29 amended:
+  a chunked shuffle of 64 days a chunk, preloaded into RAM, no prefetch (ADR 0005 A8); batch
+  preparation on 1/2/4/8 threads benchmarked in phase 5, asynchronous preparation in the phase-6
+  timing and the phase-7 trainer; vectorise `read()` first if threads scale poorly; no
+  free-threaded Python, no MPS preprocessing (32, ADR 0005 A9);
+- on 2026-12-14: every row of a loaded chunk normalised once on the producer threads, a batch
+  gathering its windows, instead of vectorising `read()` across days (ADR 0005 A10); the window of
+  the ablation, `W` = 1500 (5 minutes; 20, ADR 0002 A20);
+- on 2026-12-15: batch preparation on 4 threads with queue depth 8, phase 6's starting values
+  (32, ADR 0005 A9).
 
 Still open:
-- the window of the ablation, `W` = 100 or 1500 (5 min), from the phase-6 timing; multi-scale input
-  and a coarser grid are dropped (20, ADR 0002 A20);
 - margin, confidence level and block length of the ablation's retention rule (24): deferred; the
   plan for E0 must ask for them before any ablation run;
 - LSTM dropout, batch size;
-- latency and sizing (the fee is decided);
-- MLflow;
-- a trades source for traded volume.
+- the confirmation of the thread count and queue depth by the phase-6 timing (32);
+- latency, sizing and streak length (the fee is decided; 11, ADR 0003 D);
+- MLflow: deferred (decision 5); reopen when comparing more than about 20 runs with `runs diff`
+  becomes slow (plan §2.3);
+- a trades source for traded volume;
+- the training-period experiment R1 (ADR 0002 C1, awaits approval);
+- the calibration bins (phase-7 plan) and, later, a confidence cut-off for trading and any
+  recalibration (27);
+- a volatility-scaled threshold, only if the per-day class spread calls for it (ADR 0003 D);
+- the forensic check of the old trading result (4, optional).
 
 Configuration values are never chosen in code (`.claude/rules/config.md`).

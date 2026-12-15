@@ -120,6 +120,69 @@ def test_code_change_invalidates_stage(tmp_path, monkeypatch):
     )
 
 
+def test_section_model_source_is_part_of_the_key_of_the_stages_that_declare_it(
+    tmp_path, monkeypatch
+):
+    # ADR 0005 A1: a stage's key covers the module that defines each of its config sections, so
+    # editing one section's model invalidates only the stages that declare that section
+    from hft.config import Config
+    from hft.runner.cache import code_modules, stage_key
+
+    mod_dir = tmp_path / "mods"
+    mod_dir.mkdir()
+    for name in ("dyn_sec_p", "dyn_sec_q"):
+        (mod_dir / f"{name}.py").write_text(
+            "from hft.sections.base import Section\n\n\nclass S(Section):\n    value: int\n"
+        )
+    monkeypatch.syspath_prepend(str(mod_dir))
+    import dyn_sec_p
+    import dyn_sec_q
+
+    try:
+
+        class Cfg(Config):
+            p: dyn_sec_p.S
+            q: dyn_sec_q.S
+
+        from hft.config import RunConfig
+
+        cfg = Cfg(
+            run=RunConfig(name="t", seed=0, data_root=tmp_path, device="cpu"),
+            p=dyn_sec_p.S(value=1),
+            q=dyn_sec_q.S(value=1),
+        )
+        sp = Stage("sp", lambda ctx: None, config_sections=("p",))
+        sq = Stage("sq", lambda ctx: None, config_sections=("q",))
+        assert "dyn_sec_p" in code_modules(sp, cfg) and "dyn_sec_q" not in code_modules(sp, cfg)
+        before = stage_key(sp, cfg, {}), stage_key(sq, cfg, {})
+        path = mod_dir / "dyn_sec_p.py"
+        path.write_text(path.read_text() + "\n# changed\n")
+        after = stage_key(sp, cfg, {}), stage_key(sq, cfg, {})
+    finally:
+        sys.modules.pop("dyn_sec_p", None)
+        sys.modules.pop("dyn_sec_q", None)
+
+    assert before[0] != after[0]
+    assert before[1] == after[1]
+
+
+def test_no_pipeline_stage_hashes_the_config_aggregator():
+    # ADR 0005 A1: adding a section for a later phase to hft/config.py must not change the keys
+    # (and so rebuild the caches) of the existing stages
+    from hft import pipeline
+    from hft.runner.cache import code_modules
+
+    cfg_path = Path(__file__).resolve().parents[1] / "configs" / "bybit-spot-btcusdt.yaml"
+    from hft.config import load_config
+
+    cfg = load_config(cfg_path)
+    for stage in pipeline.STAGES:
+        modules = code_modules(stage, cfg)
+        assert "hft.config" not in modules, stage.name
+        for section in stage.config_sections:
+            assert f"hft.sections.{section}" in modules, (stage.name, section)
+
+
 def test_seed_is_part_of_the_key_only_for_seeded_stages(tmp_path):
     execute(make_cfg(tmp_path, seed=0), [SEEDED])
     res = execute(make_cfg(tmp_path, seed=1), [SEEDED])

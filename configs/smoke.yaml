@@ -36,3 +36,59 @@ label_evidence:
 labels:                         # short, so that the two-minute synthetic days have labels
   horizon_s: 10
   threshold_bps: 1
+
+dataset:                        # the real values, except that nothing here is a result
+  window: 100
+  train_stride: 5
+  train_chunk_days: 2           # four synthetic train days -> two chunks
+  threads: 4
+  queue_depth: 8
+  price: raw
+  volume: raw
+  aux: []
+  sigma_floor:
+    mid_return: 5.6e-6
+    obi_l1: 0.250
+    obi_l10: 0.176
+    net_ofi: 0.088
+    absolute_ofi_sum: 0.078
+    net_ofi_deep: 0.179
+
+bench_data:                     # tiny: the synthetic days last two minutes
+  split: train
+  windows: [20, 100]
+  batch_sizes: [8, 32]
+  orders: [sequential, shuffled]
+  inputs:
+    - {price: raw, volume: raw, aux: []}
+    - {price: bps, volume: log1p,
+       aux: [mid_return, obi_l1, obi_l10, net_ofi, absolute_ofi_sum, net_ofi_deep]}
+  batches: 3
+
+bench_chunks:                   # tiny: four synthetic train days
+  split: train
+  window: 20
+  batch_size: 8
+  chunk_days: [1]
+  chunks: 3
+  repetitions: 2
+  strategies: [memmap, preload, prefetch]
+  inputs:
+    - {price: raw, volume: raw, aux: []}
+    - {price: bps, volume: log1p,
+       aux: [mid_return, obi_l1, obi_l10, net_ofi, absolute_ofi_sum, net_ofi_deep]}
+  memory_budget_gb: 8
+
+bench_threads:                  # tiny: four synthetic train days in two chunks
+  split: train
+  window: 20
+  batch_size: 8
+  threads: [1, 2]
+  inline_reference: true
+  queue_depth: 3
+  chunks: 2
+  repetitions: 2
+  inputs:
+    - {price: raw, volume: raw, aux: []}
+    - {price: bps, volume: log1p,
+       aux: [mid_return, obi_l1, obi_l10, net_ofi, absolute_ofi_sum, net_ofi_deep]}

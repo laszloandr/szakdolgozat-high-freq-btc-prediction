@@ -25,8 +25,10 @@ is comparable.
 The pipeline is being rebuilt as a tested, reproducible local package (`src/hft/`). Plan and progress:
 [`docs/project/implementation-plan.md`](docs/project/implementation-plan.md). The package so far
 contains the configuration, the stage runner, run records, the order book ingest (`hft ingest`) and
-the causal feature stages on a 200 ms grid (`features`, `feature_report`); labels, models and
-evaluation follow phase by phase. The original root scripts are not meant to be run.
+the causal feature stages on a 200 ms grid (`features`, `feature_report`) and the label stages
+(`label_report`, `labels`: 10-minute horizon, 20 bps threshold) and the windowed dataset that
+reads samples from them (`hft.datasets.windows`, with `hft bench-data` for its throughput); models
+and evaluation follow phase by phase. The original root scripts are not meant to be run.
 
 ## Setup
 
@@ -48,7 +50,7 @@ its config file; the smoke config uses `.smoke/`, which is ignored by git.
 |---|---|
 | `docs/project/` | Requirements, data contract, evaluation protocol, known defects, plan |
 | `*.py`, `*.ipynb` in the root | The original pipeline. It is moved into the new package phase by phase (`docs/project/file-map.md`). |
-| `README/` | The original thesis notes. Outdated: they describe a WSL/RAPIDS/CUDA setup and the invalid results. |
+| `README/` | The original thesis notes. Outdated: they describe the lakeapi/Binance data, a WSL/RAPIDS/CUDA setup, the original DeepLOB variant (see ADR 0002 A15) and the invalid results. Checked or deleted in phase 10. |
 | `legacy/` | Old reference code. Old checkpoints and reports are kept here locally only, not in git. |
 
 The original README and every original file are available at commit `490027e`

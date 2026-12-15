@@ -1,17 +1,18 @@
 # Evaluation protocol
 
-A number is a result only if it was produced under this protocol. The metrics in `results/` and in the
-old README were not, and must not be used as targets or sanity checks.
+A number is a result only if it was produced under this protocol. The metrics in `legacy/results/`
+and in the old README were not, and must not be used as targets or sanity checks.
 
-This skill defines **rules**. Every value (date ranges, horizon, threshold, fees, latency) lives in
-`configs/` and belongs to the user — see `rules/config.md`.
+This document defines **rules**. Every value (date ranges, horizon, threshold, fees, latency) lives
+in `configs/` and belongs to the user — see `.claude/rules/config.md`.
 
 ## Splits
 
 - Chronological date ranges for warm-up, train, val and test, read from the split config. Code holds
   no dates.
 - An embargo separates neighbouring splits. Its length is a config value; validation rejects a config
-  whose embargo is shorter than `window + horizon + stride` in time.
+  whose embargo is shorter than `window + horizon + stride` in time (ADR 0005 B5). With windows and
+  horizons inside one UTC day (decision 6), one embargo day always suffices.
 - Warm-up days feed normalisation statistics only; they never produce training samples.
 - Design (ADR 0002 B11): train contains both Bybit publication regimes (200 ms before 2026-03-19,
   100 ms from then on); val and test lie in the 100 ms regime, the conditions the result is claimed
@@ -27,7 +28,9 @@ This skill defines **rules**. Every value (date ranges, horizon, threshold, fees
   rescaling, normalisation, σ floors, threshold) comes from train and is judged on val
   (`.claude/rules/data-separation.md`).
 - No shuffling across split boundaries. Shuffling within train is fine.
-- val is for early stopping, model selection and threshold tuning. test is for `hft eval --final` only.
+- val is for early stopping, model selection and the tuning of decision cut-offs (the `imbalance_l1`
+  cut-offs, any later confidence cut-off). The label threshold comes from train evidence (ADR 0003
+  A6). test is for `hft eval --final` only.
 - Walk-forward (rolling re-fit) is an optional second mode with the same embargo rule per fold; the
   test split stays outside all folds.
 
@@ -42,30 +45,39 @@ y    = UP if r > +threshold, DOWN if r < -threshold, else FLAT
 
 - The horizon is a duration, not a tick count. `mid` is raw Float64. As-of lookup and gap rule are in
   `data-contract.md`.
-- The threshold may be a fixed number or a causal quantity (for example a multiple of trailing spread
-  or volatility). Which, and its value, is config.
+- The threshold is a fixed number in bps (ADR 0003 A4). Set at the gate on 2026-12-12: horizon
+  600 s, threshold 20 bps, the round-trip fee (ADR 0003 A6); revisited only after the ablation
+  (ADR 0002 C4). A causal, volatility-scaled threshold remains a possible later decision.
 - Anything that helps choose the threshold is computed on the **train split only**. The same holds
   for the σ floors of the normalisation (decision 15).
-- The threshold is a fixed number in bps (ADR 0003 A4); the evidence is the `label_report` stage:
+- The evidence for the horizon and the threshold is the `label_report` stage:
   per candidate horizon, the |r| distribution, exact zeros, the class balance per candidate threshold
   pooled and per day, the shares above the cost levels and the median spread, in total and per
   publication regime (ADR 0003 C3–C6).
 - When asked to propose label values, deliver evidence (distribution of `|r|` at the horizon, share
   of exact zeros, class balance per candidate, spread in the same units) and let the user set the
   config.
-- The evidence covers every candidate horizon in config. Recommended range (decision 18): 5 s to
-  15 min. It also shows the share of `|r|` above each configured cost level (for example one and two
-  fees per side), because a horizon can be easy to classify and still move less than the fee. Median
-  `|r|` on sample days: 0.5–2.1 bps at 10 s, 1.9–5.6 bps at 60 s; fees are of the order of 10 bps per
-  side (decision 11).
+- The evidence covers every candidate horizon in config. Candidates (decision 18, ADR 0003 A1): 5 s
+  to 15 min. It also shows the share of `|r|` above each configured cost level (for example one and
+  two fees per side), because a horizon can be easy to classify and still move less than the fee.
+  Per-day median `|r|` on 12 train days: 0.0–1.48 bps at 10 s, 0.78–4.12 bps at 1 min (ADR 0003).
+  The fee is 10 bps per side, 20 bps a round trip (decision 11, ADR 0003 A5).
 
 ## Decision points
 
-- A decision point is a grid point `t` with a valid sample (window and horizon in one block).
+- A decision point is a grid point `t` with a valid sample (window and horizon in one block and one
+  UTC day, decision 6).
 - Training may subsample decision points with a stride; with decision 19 the offset changes per
-  epoch (seeded), so every point is used over the epochs.
-- val, test and the backtest use **every** valid decision point (decision 19), as a live system
-  deciding every grid step would. Metrics and P&L are computed on that full set.
+  epoch: the offsets of each cycle of `stride` epochs are a seeded permutation, so every point is
+  used exactly once per cycle (ADR 0005 A2). The order within an epoch is a seeded shuffle inside
+  chunks of at most 64 train days (ADR 0005 A8); it changes which points share a batch, never which
+  points are used. Batch content does not depend on the number of threads that prepare it (A9).
+- val and test metrics use **every** valid decision point (decision 19). A valid point needs its
+  label, so the next horizon must stay in one block and one day: the metrics describe the labelled
+  population, which every report states.
+- The backtest decides at every grid point whose window is valid, **without** the label condition,
+  as a live system would: whether a gap or a restart comes within the horizon is not known at `t`
+  (D20, phase 8).
 
 ## Metrics
 
@@ -89,16 +101,17 @@ compared by **paired per-day differences** of the selection metric on the same s
 method that allows for dependence between days (for example a block bootstrap over days). The
 method and its parameters are decision 24.
 
-When the budget allows, every DeepLOB configuration is trained with several predefined seeds, and the
-seed-to-seed spread is reported next to the difference between configurations. Seeds make CPU runs
-repeatable; MPS is not fully deterministic, and the run record names the device.
+Every DeepLOB configuration is trained with 5 predefined seeds, a fixed list in config (decision 24),
+and the seed-to-seed spread is reported next to the difference between configurations. Seeds make
+CPU runs repeatable; MPS is not fully deterministic, and the run record names the device.
 
 ## Baselines
 
 Every report shows these next to the model, evaluated on the same samples. Each is a separate
 `Forecaster`, not part of DeepLOB: deliberately trivial predictors that show what can be achieved
-without learning anything. If 70 % of the samples are FLAT, `majority` scores 70 % accuracy without
-looking at the data, so a model at 71 % has learned almost nothing.
+without learning anything. With the chosen labels 83 % of train points are FLAT (ADR 0003 A6), so
+`majority` scores 83 % accuracy without looking at the data, and a model at 84 % has learned almost
+nothing.
 
 When DeepLOB is trained on more than one input configuration (ablation, below), each one is a row of
 the same table.
@@ -111,6 +124,11 @@ the same table.
 | `imbalance_l1` | level-1 size imbalance `(bid_0_size - ask_0_size) / (bid_0_size + ask_0_size)`, cut-offs tuned on val |
 
 A model that does not beat `persistence` and `imbalance_l1` on val has no result worth reporting.
+
+**Open (developer, to settle in the phase-6 plan):** `persistence` needs `mid(t − horizon)` in the
+same block and UTC day as `t`. At decision points where that point does not exist, the rule above
+gives no prediction, yet every baseline is evaluated on the same samples as the model (decision 22).
+What `persistence` predicts there is not decided.
 
 ## Ablation of input representations (ADR 0002)
 
@@ -137,7 +155,8 @@ Rules:
 - "raw" is before the causal z-score; every variant gets the same normalisation.
 - Held equal:
   - architecture (decision 25);
-  - splits, horizon, threshold, window, strides, `norm_scope` and `k`;
+  - splits, horizon, threshold, window, strides, the training chunk size (`train_chunk_days`,
+    ADR 0005 A8), `norm_scope` and `k`;
   - optimizer, learning rate, batch size, early stopping and training budget;
   - seeds and metrics.
 
@@ -149,7 +168,7 @@ Rules:
     with a block-bootstrap confidence interval over days whose lower bound exceeds a margin. The
     margin, confidence level and block length are the developer's values;
   - 5 seeds per configuration, a fixed list in config;
-  - one primary horizon, from the phase-4 gate;
+  - one primary horizon: 600 s, threshold 20 bps (ADR 0003 A6);
   - E4+ carries the best of E0–E3; optional E3b (`raw` + `mid_return`) if `raw` wins E0–E2.
 - Architecture: the paper's DeepLOB with its temporal 4×1 convolutions (decision 25), fixed through
   every experiment.
@@ -158,8 +177,9 @@ Rules:
 - Decisions use train and val only. Every experiment is reported, not only the winners, because ten
   sequential choices on one val split make the winner's val score optimistic. Only the frozen final
   configuration is evaluated on test.
-- Directional F1, macro F1, per-class P/R/F1, MCC, log-loss, the per-day distribution, the per-regime
-  breakdown and the backtest's net result are reported for every experiment.
+- Directional F1, macro F1, per-class P/R/F1, MCC, log-loss, the calibration table and error
+  (decision 27), the per-day distribution, the per-regime breakdown and the backtest's net result
+  are reported for every experiment.
 
 ## Training-period experiment (R1, proposed)
 
@@ -173,12 +193,13 @@ Does the older 200 ms-regime data help or hurt?
 
 ## Backtest rules (`hft.backtest`)
 
-- Fees per side, latency and position sizing are config values. Config validation rejects zero fees
+- Fees per side, latency, position sizing and the streak length are config values (decision 11;
+  latency, sizing and streak length still open). Config validation rejects zero fees
   and zero latency unless a field explicitly marks the run as a frictionless diagnostic.
 - Fee: Bybit spot taker, 0.1 % per side (20 bps a round trip), decided 2026-12-12 (ADR 0003 A5).
   The spread is not added separately: fills at the ask and the bid pay it.
 - Buys fill at the ask, sells at the bid. Never at mid.
-- A signal produced at tick `j` can only trade at a later tick.
+- A signal produced at grid point `j` can only trade at the first row with `ts ≥ ts[j] + latency`.
 - The market is 24/7: no sessions, no end-of-day close, annualisation on calendar days.
 - Report gross and net P&L, number of trades, turnover, average holding time, max drawdown, Sharpe on
   daily net returns, and buy-and-hold over the same period. A strategy that is profitable only gross is
