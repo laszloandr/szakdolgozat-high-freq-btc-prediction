@@ -153,6 +153,25 @@ def test_switch_day_is_in_the_total_only():
     assert rep["groups"]["200ms"]["days"] == 0 and rep["groups"]["100ms"]["days"] == 0
 
 
+def test_without_a_publication_switch_the_total_is_the_only_group():
+    day = date(2026, 3, 19)
+    kw = {"steps": [1], "thresholds_bps": [1.0], "cost_levels_bps": [1.0]}
+    rep = summarise(
+        {day: day_evidence(ints(M, M + 400, M), blocks(0, 0, 0), **kw)},
+        horizons_s=[0.2],
+        thresholds_bps=[1.0],
+        cost_levels_bps=[1.0],
+        switch=None,
+        spread_bps={day: 0.01},
+    )
+    assert rep["regime_switch"] is None and list(rep["groups"]) == ["all"]
+    text = label_report.markdown(rep | {"days_read": ["2026-03-19"]})
+    assert "100 ms" not in text and "200ms" not in text and "switch" not in text
+    rows = [x for x in text.splitlines() if x.startswith("| 0.2 | 1 |")]
+    head = next(x for x in text.splitlines() if x.startswith("| horizon (s) | θ"))
+    assert len(rows) == 1 and rows[0].count("|") == head.count("|")
+
+
 # --- config (ADR 0003 C5) ------------------------------------------------------------------------
 
 EVIDENCE = {"horizons_s": [5, 10], "thresholds_bps": [0, 0.5], "cost_levels_bps": [2, 5]}

@@ -1,0 +1,63 @@
+# Bybit linear perpetual BTCUSDT on a 1-second grid (docs/project/adr/0009).
+# Every value here was chosen by the developer; change values here, never in code. Sections that are
+# not decided yet (labels, dataset, evaluation, pilot) are missing on purpose: a stage that needs one
+# refuses to start. Until `labels` is set, run the pipeline with `--to label_report`.
+run:
+  name: bybit-perp-btcusdt
+  seed: 0                       # unused by ingest; required by the run section
+  data_root: ~/hft-data         # Parquet days, manifests and run records
+  device: cpu
+
+ingest:
+  source: bybit
+  market: linear                # decision 37 (ADR 0009): the USDT perpetual
+  symbol: BTCUSDT
+  source_depth:                 # levels per side in the archive, part of the file name
+    - {start: 2025-05-01, depth: 500}
+    - {start: 2025-08-21, depth: 200}
+  start: 2025-05-01             # the archive reaches back to at least 2023-01-18
+  end: 2026-12-14               # inclusive
+  raw_dir: ~/data/lob-raw-perp  # its own directory: spot and perpetual files have the same names
+  levels: 10                    # levels per side written to Parquet (40 values per row)
+  clock: ts                     # Bybit push time; cts is kept as a column
+  gap_max_s: 2.0                # developer, 2026-12-16: as on spot
+  min_free_disk_gb: 100         # stop cleanly below this
+  delete_raw: true              # delete a raw day once its Parquet is verified
+  download:
+    base_url: https://quote-saver.bycsi.com/orderbook
+    workers: 2
+    max_raw_days: 3             # downloaded but unprocessed raw days on disk at most
+    retries: 5
+    backoff_s: 2.0              # doubled after each failed attempt
+    timeout_s: 120
+  checks:                       # warn: record and continue; fail: the day is not written
+    crossed_book: fail
+    thin_side: warn
+    nonpositive: fail
+    gap: warn
+    delete_missing: warn
+    snapshot_mismatch: fail
+
+features:
+  book: bybit-linear-BTCUSDT    # store directory under data_root/lob/
+  start: 2025-05-01             # every day: the grid and its statistics are causal
+  end: 2026-12-14
+  grid_ms: 1000                 # developer, 2026-12-16 (ADR 0009); the store keeps every message
+  depth: 10
+  gap_max_s: 2.0                # windows and horizons
+  norm_days: 5                  # k
+  tick: 0.1                     # from Bybit's instrument data; the stage asserts it
+
+splits:                         # developer, 2026-12-16 (ADR 0009)
+  embargo_days: 1
+  warmup: [2025-05-01, 2025-05-05]
+  train: [2025-05-06, 2026-07-31]
+  val: [2026-08-02, 2026-09-30]
+  test: [2026-10-02, 2026-12-14]
+
+feature_report: {}              # no publication switch: 100 ms on every day checked (ADR 0009)
+
+label_evidence:                 # step K1; train days only. It informs the threshold and sets nothing
+  horizons_s: [300, 600]        # 5 and 10 minutes (decision 38)
+  thresholds_bps: [0, 0.25, 0.5, 1, 2, 3, 5, 10, 20]   # the candidates of ADR 0003 C3, carried over
+  cost_levels_bps: [11]         # taker round trip, 0.055 % a side, without funding (ADR 0009)

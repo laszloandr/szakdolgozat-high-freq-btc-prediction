@@ -6,9 +6,9 @@ sequence number not increasing, timestamp going backwards, delta before any snap
 cannot be applied) is recorded and makes rows invalid until the next snapshot. Nothing is skipped
 or repaired silently.
 
-Continuity rules, observed on the archive and consistent with Bybit's v5 documentation
-(bybit-format-notes.md): each delta's `u` is the previous message's `u` + 1, `seq` strictly
-increases over deltas, and a snapshot replaces the book whatever its `u`.
+Continuity rules (`hft.data.bybit`), observed on the archive and consistent with Bybit's v5
+documentation (bybit-format-notes.md): each delta's `u` is the previous message's `u` + 1, `seq`
+strictly increases over deltas, and a snapshot replaces the book whatever its `u`.
 
 Snapshots are classified by their `u` relative to the previous message:
 - `opening`: the first message of the file;
@@ -29,32 +29,18 @@ Day boundary. Rows are emitted only for messages whose clock lies in [00:00, 24:
 Messages outside it are applied (they keep the book right) but not emitted.
 """
 
-import json
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any, Literal
 
-from hft.data.book import Level, OrderBook, to_float
+from hft.data import bybit
+from hft.data.book import OrderBook, to_float
+from hft.data.messages import Message
 
 CHECKS = ("crossed_book", "thin_side", "nonpositive", "gap", "delete_missing", "snapshot_mismatch")
 SNAPSHOT_KINDS = ("opening", "restatement", "restart", "resync")
 _EXAMPLES = 20  # examples kept per check or violation kind
 _DAY_MS = 86_400_000
-
-
-class ReconstructError(ValueError):
-    """A line cannot be parsed as an order book message."""
-
-
-@dataclass(frozen=True, slots=True)
-class Message:
-    kind: Literal["snapshot", "delta"]
-    ts: int
-    cts: int
-    u: int
-    seq: int
-    bids: list[Level]
-    asks: list[Level]
 
 
 @dataclass(slots=True)
@@ -66,20 +52,6 @@ class Row:
     valid: bool
     segment: int
     values: list[float | None]  # bid_0_price, bid_0_size, ..., ask_{n-1}_size
-
-
-def parse_message(line: bytes) -> Message:
-    try:
-        m = json.loads(line)
-        d = m["data"]
-        kind = m["type"]
-        if kind not in ("snapshot", "delta"):
-            raise ValueError(f"unknown type {kind!r}")
-        return Message(
-            kind, int(m["ts"]), int(m["cts"]), int(d["u"]), int(d["seq"]), d["b"], d["a"]
-        )
-    except (ValueError, KeyError, TypeError) as exc:
-        raise ReconstructError(f"malformed line ({exc!r}): {line[:200]!r}") from exc
 
 
 @dataclass
@@ -143,12 +115,7 @@ class DayReconstructor:
 
         t = msg.ts if self.clock == "ts" else msg.cts
         if msg.kind == "snapshot":
-            if prev["u"] is None:
-                kind = "opening"
-            elif msg.u == prev["u"]:
-                kind = "restatement"
-            else:
-                kind = "restart" if msg.u == 1 else "resync"
+            kind = bybit.snapshot_kind(msg.u, prev["u"])
             self.snapshots[kind].add(line=self._line, ts=msg.ts, u=msg.u, previous_u=prev["u"])
             matches = None
             continuous = kind == "opening" or (
@@ -169,7 +136,7 @@ class DayReconstructor:
             if not self._has_book:
                 self._violation("delta_before_snapshot", msg)
                 self._book_ok = False
-            elif msg.u != prev["u"] + 1:
+            elif not bybit.continues(msg.u, prev["u"]):
                 self._violation("update_gap", msg, expected=prev["u"] + 1, got=msg.u)
                 self._book_ok = False
             if prev["seq"] is not None and msg.seq <= prev["seq"]:

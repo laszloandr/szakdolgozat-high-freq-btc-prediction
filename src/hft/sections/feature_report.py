@@ -6,4 +6,6 @@ from hft.sections.base import Section
 
 
 class FeatureReportConfig(Section):
-    regime_switch: date  # first day of Bybit's 100 ms publication regime (ADR 0001)
+    # First day of Bybit's 100 ms publication on spot (ADR 0001). None: the publication rate is the
+    # same on every day (the perpetual, ADR 0009), so the reports have one group, `all`.
+    regime_switch: date | None = None

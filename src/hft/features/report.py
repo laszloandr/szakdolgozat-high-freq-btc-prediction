@@ -9,7 +9,8 @@ Two parts, kept apart (.claude/rules/data-separation.md):
   - per statistic, the distribution of the single-day σ and of the 5-day rolling σ (the σ a floor
     is compared with), with the lowest days, and the shift and σ ratio of each train day under its
     own causal z-score;
-  - in total and per regime; the switch day itself mixes both regimes and is in the total only;
+  - in total and, if a publication switch is configured, per regime; the switch day itself mixes
+    both regimes and is in the total only;
   - the mean `update_count` and `top10_changes`;
   - each train day's median `book_age_ms`, which shows Bybit's push phase;
   - for `net_ofi_deep` (ADR 0002 C3): its correlation with `net_ofi`; the share of its absolute
@@ -46,7 +47,14 @@ class LeakError(RuntimeError):
     """The modelling part of the report read a day that is not warm-up or train."""
 
 
-def regime(day: date, switch: date) -> str:
+def groups(switch: date | None) -> tuple[str, ...]:
+    """The groups of days a report shows: the total and, if the rate switched, each regime."""
+    return ("all",) if switch is None else ("all", "200ms", "100ms")
+
+
+def regime(day: date, switch: date | None) -> str:
+    if switch is None:
+        return "all"
     if day == switch:
         return "switch"
     return "100ms" if day > switch else "200ms"
@@ -105,15 +113,15 @@ def descriptive(
     diag_of: Callable[[date], dict[str, Any]],
     all_days: list[date],
     splits: SplitsConfig,
-    switch: date,
+    switch: date | None,
 ) -> list[dict[str, Any]]:
-    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    by_part: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for d in all_days:
         part = split_of(splits, d)
         key = (part.value if part else "embargo", regime(d, switch))
-        groups.setdefault(key, []).append(diag_of(d))
+        by_part.setdefault(key, []).append(diag_of(d))
     rows = []
-    for (part, reg), diags in groups.items():
+    for (part, reg), diags in by_part.items():
         rates = [g["messages_per_s"] for g in diags if g["messages_per_s"] is not None]
         ages = [a for g in diags if (a := _median_of(g, "book_age_ms")) is not None]
         rows.append(
@@ -135,7 +143,7 @@ def modelling(
     stats_of: Callable[[date], dict[str, Moments]],
     diag_of: Callable[[date], dict[str, Any]],
     train_days: list[date],
-    switch: date,
+    switch: date | None,
     k: int,
 ) -> dict[str, Any]:
     by_day: dict[date, dict[str, Moments]] = {}
@@ -148,7 +156,7 @@ def modelling(
     diags = {d: diag_of(d) for d in train_days}
 
     out: dict[str, Any] = {}
-    for group in ("all", "200ms", "100ms"):
+    for group in groups(switch):
         sel = [d for d in train_days if group == "all" or regime(d, switch) == group]
         stats: dict[str, Any] = {}
         for key in STAT_KEYS:
@@ -185,7 +193,10 @@ def _fmt(x: float | None) -> str:
 
 
 def markdown(rep: dict[str, Any]) -> str:
-    lines = ["# Feature report", "", f"Publication switch: {rep['regime_switch']}", ""]
+    shown = [g for g in ("all", "200ms", "100ms") if g in rep["modelling"]]
+    lines = ["# Feature report", ""]
+    if rep["regime_switch"]:
+        lines += [f"Publication switch: {rep['regime_switch']}", ""]
     lines += ["## Descriptive (full period; informs no modelling choice)", ""]
     lines += [
         "| partition | regime | days | messages/s | usable share | gaps | book age median (ms) |",
@@ -202,7 +213,7 @@ def markdown(rep: dict[str, Any]) -> str:
         "| group | statistic | daily σ median | rolling σ min | q01 | q05 | median | lowest day |",
         "|---|---|---|---|---|---|---|---|",
     ]
-    for group in ("all", "200ms", "100ms"):
+    for group in shown:
         for key, v in m[group]["statistics"].items():
             ds, rs = v["daily_sigma"], v["rolling_sigma"]
             if not rs:
@@ -212,7 +223,7 @@ def markdown(rep: dict[str, Any]) -> str:
                 f"| {_fmt(rs['q05'])} | {_fmt(rs['q50'])} | {rs['lowest'][0][0]} |"
             )
     lines += ["", "| group | days | update_count mean | top10_changes mean |", "|---|---|---|---|"]
-    for group in ("all", "200ms", "100ms"):
+    for group in shown:
         g = m[group]
         lines.append(
             f"| {group} | {g['days']} | {_fmt(g['update_count_mean'])} "
@@ -228,7 +239,7 @@ def markdown(rep: dict[str, Any]) -> str:
         "| per-message share on moves |",
         "|---|---|---|---|---|",
     ]
-    for group in ("all", "200ms", "100ms"):
+    for group in shown:
         d = m[group]["net_ofi_deep"]
         lines.append(
             f"| {group} | {_fmt(d['corr_with_net_ofi'])} "
@@ -276,7 +287,7 @@ def run(ctx: StageContext) -> None:
         return _read(cache / "diag" / f"{d:%Y-%m-%d}.json")
 
     rep = {
-        "regime_switch": f"{r.regime_switch:%Y-%m-%d}",
+        "regime_switch": r.regime_switch and f"{r.regime_switch:%Y-%m-%d}",
         "descriptive": descriptive(any_diag, feature_days(f), s, r.regime_switch),
         "modelling": modelling(
             stats_of, train_diag, days(s, Split.TRAIN), r.regime_switch, f.norm_days

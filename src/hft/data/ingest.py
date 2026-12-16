@@ -100,7 +100,7 @@ def download_step(
         store.save(day, rec)
         return rec
 
-    url = bybit.day_url(cfg.download.base_url, cfg.market, cfg.symbol, day, cfg.source_depth)
+    url = bybit.day_url(cfg.download.base_url, cfg.market, cfg.symbol, day, cfg.depth_on(day))
     target = store.raw_paths(day)[0]
     part = target.with_name(target.name + ".part")
     target.parent.mkdir(parents=True, exist_ok=True)

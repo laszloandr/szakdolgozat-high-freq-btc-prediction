@@ -36,18 +36,19 @@ def _range(s: dict[str, float] | None, fmt: Any = _pct) -> str:
 
 
 def markdown(rep: dict[str, Any]) -> str:
+    switch = rep["regime_switch"]
     lines = [
         "# Label evidence (train days only)",
         "",
         f"Days read: {len(rep['days_read'])} train days, {rep['days_read'][0]} … "
-        f"{rep['days_read'][-1]}. Publication switch: {rep['regime_switch']} (in the total only).",
+        f"{rep['days_read'][-1]}."
+        + (f" Publication switch: {switch} (in the total only)." if switch else ""),
         f"Quantiles of |r| from a histogram: {rep['quantile_resolution']}; counts are exact.",
         f"Daily median spread: {_range(rep['daily_median_spread_bps'], _bps)} bps.",
         "",
     ]
     costs = rep["cost_levels_bps"]
-    for group in ("all", "200ms", "100ms"):
-        g = rep["groups"][group]
+    for group, g in rep["groups"].items():
         lines += [f"## Horizons, {group} ({g['days']} days)", ""]
         lines += [
             "| horizon (s) | valid share | exact zeros | q33 \\|r\\| (bps) | median | q90 "
@@ -67,14 +68,17 @@ def markdown(rep: dict[str, Any]) -> str:
     lines += [
         "## Class balance (DOWN / FLAT / UP)",
         "",
-        "Pooled shares in total and in the 100 ms regime (the regime of val and test), and the "
-        "range of the daily FLAT share across train days.",
+        "Pooled shares in total"
+        + (" and in the 100 ms regime (the regime of val and test)" if switch else "")
+        + ", and the range of the daily FLAT share across train days.",
         "",
-        "| horizon (s) | θ (bps) | all: D / F / U | 100 ms: D / F / U | daily FLAT, all | "
-        "daily FLAT q05 – q95 |",
-        "|---|---|---|---|---|---|",
+        "| horizon (s) | θ (bps) | all: D / F / U | "
+        + ("100 ms: D / F / U | " if switch else "")
+        + "daily FLAT, all | daily FLAT q05 – q95 |",
+        "|---|---|---|---|---|" + "---|" * bool(switch),
     ]
-    total, recent = rep["groups"]["all"]["horizons"], rep["groups"]["100ms"]["horizons"]
+    total = rep["groups"]["all"]["horizons"]
+    recent = rep["groups"]["100ms"]["horizons"] if switch else total
     for h, r in zip(total, recent, strict=True):
         for c, cr in zip(h["classes"], r["classes"], strict=True):
             daily = c["daily"]["flat"]
@@ -82,8 +86,12 @@ def markdown(rep: dict[str, Any]) -> str:
             lines.append(
                 f"| {h['horizon_s']:g} | {c['threshold_bps']:g} "
                 f"| {_pct(c['down'])} / {_pct(c['flat'])} / {_pct(c['up'])} "
-                f"| {_pct(cr['down'])} / {_pct(cr['flat'])} / {_pct(cr['up'])} "
-                f"| {_range(daily)} | {q} |"
+                + (
+                    f"| {_pct(cr['down'])} / {_pct(cr['flat'])} / {_pct(cr['up'])} "
+                    if switch
+                    else ""
+                )
+                + f"| {_range(daily)} | {q} |"
             )
     return "\n".join(lines) + "\n"
 

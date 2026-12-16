@@ -3,7 +3,9 @@
 import pytest
 from lob_factory import ASKS10, BIDS10, DAY, DAY_MS, delta, good_day, lines, snap
 
-from hft.data.reconstruct import DayReconstructor, ReconstructError, parse_message
+from hft.data.bybit import parse_message
+from hft.data.messages import ReconstructError
+from hft.data.reconstruct import DayReconstructor
 
 
 def replay(messages, *, levels=2, clock="ts", gap_max_ms=2000):

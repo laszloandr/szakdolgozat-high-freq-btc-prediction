@@ -192,16 +192,16 @@ def summarise(
     horizons_s: Sequence[float],
     thresholds_bps: Sequence[float],
     cost_levels_bps: Sequence[float],
-    switch: date,
+    switch: date | None,
     spread_bps: Mapping[date, float | None],
 ) -> dict[str, Any]:
-    """Pooled evidence in total and per publication regime, plus per-day counts."""
+    """Pooled evidence in total and, if the publication rate switched, per regime, plus per-day
+    counts."""
     all_days = sorted(per_day)
-    groups = {
-        "all": all_days,
-        "200ms": [d for d in all_days if d < switch],
-        "100ms": [d for d in all_days if d > switch],
-    }
+    groups = {"all": all_days}
+    if switch is not None:
+        groups["200ms"] = [d for d in all_days if d < switch]
+        groups["100ms"] = [d for d in all_days if d > switch]
     by_day = {
         f"{d:%Y-%m-%d}": {
             _key(h): {
@@ -217,7 +217,7 @@ def summarise(
         for d in all_days
     }
     return {
-        "regime_switch": f"{switch:%Y-%m-%d}",
+        "regime_switch": switch and f"{switch:%Y-%m-%d}",
         "horizons_s": list(horizons_s),
         "thresholds_bps": list(thresholds_bps),
         "cost_levels_bps": list(cost_levels_bps),

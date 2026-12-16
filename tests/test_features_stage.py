@@ -70,6 +70,20 @@ def test_pipeline_writes_cache_stats_and_report(cfg):
     }
 
 
+def test_without_a_publication_switch_there_is_one_group(cfg):
+    r = cfg.feature_report.model_copy(update={"regime_switch": None})
+    res = run(cfg.model_copy(update={"feature_report": r}))
+    assert res.status == "succeeded"
+    rep = json.loads((output(res, "feature_report") / "report.json").read_text())
+    assert rep["regime_switch"] is None
+    parts = {(r["partition"], r["regime"]): r["days"] for r in rep["descriptive"]}
+    assert parts[("train", "all")] == 4 and {reg for _, reg in parts} == {"all"}
+    assert rep["modelling"]["all"]["days"] == 4
+    assert "200ms" not in rep["modelling"] and "100ms" not in rep["modelling"]
+    text = (output(res, "feature_report") / "report.md").read_text()
+    assert "switch" not in text and "200ms" not in text
+
+
 def test_second_run_reuses_both_stages(cfg):
     run(cfg)
     res = run(cfg)

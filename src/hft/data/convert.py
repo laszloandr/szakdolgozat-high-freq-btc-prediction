@@ -21,7 +21,9 @@ import pyarrow.parquet as pq
 
 from hft.config import IngestConfig
 from hft.data.book import BookError
-from hft.data.reconstruct import DayReconstructor, ReconstructError, Row, parse_message
+from hft.data.bybit import parse_message
+from hft.data.messages import ReconstructError
+from hft.data.reconstruct import DayReconstructor, Row
 from hft.data.schema import book_schema
 
 _ROW_GROUP = 65_536  # rows per Parquet row group: bounds the writer's memory to a few tens of MB
