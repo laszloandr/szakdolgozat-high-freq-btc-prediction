@@ -16,22 +16,20 @@ from hft.features.stage import _arrays, _read_day, store_dir
 REPO = Path(__file__).resolve().parents[1]
 pytestmark = pytest.mark.slow
 
-# An ordinary 100 ms day, and the day with the longest gap (142.8 s) and 4 segments.
-DAYS = [date(2026, 7, 31), date(2025, 6, 17)]
+SPOT, PERP = "bybit-spot-btcusdt.yaml", "bybit-perp-btcusdt.yaml"
+DAYS = [
+    (SPOT, date(2026, 7, 31)),  # an ordinary 100 ms day
+    (SPOT, date(2025, 6, 17)),  # the longest gap on spot (142.8 s) and 4 segments
+    (PERP, date(2026, 5, 27)),  # 100 ms, a busy day
+    (PERP, date(2025, 8, 21)),  # the archive changes its depth; the file starts at 02:14
+    (PERP, date(2025, 10, 14)),  # a gap of 10.3 s
+]
 
 
-@pytest.fixture(scope="module")
-def features():
-    cfg = load_config(REPO / "configs" / "bybit-spot-btcusdt.yaml")
-    root = store_dir(cfg.run.data_root, cfg.features)
-    if not root.is_dir():
-        pytest.skip(f"no order book store at {root}")
-    return cfg.features, root
-
-
-@pytest.mark.parametrize("day", DAYS, ids=str)
-def test_real_day(features, day):
-    f, root = features
+@pytest.mark.parametrize(("config", "day"), DAYS, ids=lambda v: str(v).removesuffix(".yaml"))
+def test_real_day(config, day):
+    cfg = load_config(REPO / "configs" / config)
+    f, root = cfg.features, store_dir(cfg.run.data_root, cfg.features)
     path = root / f"{day:%Y-%m-%d}.parquet"
     if not path.is_file():
         pytest.skip(f"{path} absent")

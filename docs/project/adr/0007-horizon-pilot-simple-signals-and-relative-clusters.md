@@ -157,6 +157,12 @@ day (of 100 pairs of a rise and a fall, in how many the rise got the more bullis
    moves.
 5. **Clusters add nothing shown for DeepLOB.**
 
+6. **Point 2 is mostly volatility** (added 2026-12-16; ad-hoc and post hoc, stored predictions, the same
+   points). A rule that only looks at how much the price moved in the past 30 minutes tells "moves or
+   not" about as well as DeepLOB. Move AUC, DeepLOB against the rule: 0.775 / 0.765 at 10 s, 0.703 /
+   0.720 at 1 minute, 0.675 / 0.698 at 5 and 0.669 / 0.694 at 10 minutes. Past volatility is therefore a
+   required baseline from now on (ADR 0009 E).
+
 **A flaw of the report (D21).** "The strongest 1 %" and the clusters rank DeepLOB and the regression by
 `log P(UP) / P(DOWN)`, which ignores P(FLAT): a quiet moment with 2 % against 1 % outranks a lively one
 with 45 % against 25 %. Point 4 and 5 therefore understate these two scorers. The direction AUC is

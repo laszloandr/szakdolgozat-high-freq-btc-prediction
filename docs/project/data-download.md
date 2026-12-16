@@ -1,10 +1,18 @@
 # Downloading and converting the Bybit order book archive
 
 `hft ingest` fills the order book store one UTC day at a time from Bybit's free historical archive
-(spot, BTCUSDT). The format it relies on is recorded in `bybit-format-notes.md`; the stored schema
+(BTCUSDT, spot or linear perpetual). The format it relies on is recorded in `bybit-format-notes.md`; the stored schema
 and layout in `data-contract.md`. The developer runs the full period; it takes hours. It was run
-on 2026-12-06 (see "Measured"). No further Bybit ingest is planned: new work moves to the Binance
-perpetual (ADR 0008, 2026-12-16), whose source is still open.
+for spot on 2026-12-06 (see "Measured"). The perpetual (ADR 0009, 2026-12-16) is next.
+
+| | Spot | Linear perpetual |
+|---|---|---|
+| Config | `configs/bybit-spot-btcusdt.yaml` | `configs/bybit-perp-btcusdt.yaml` |
+| Levels per side in the archive (`{DEPTH}`) | 200 | 500 before 2025-08-21, then 200 |
+| Download | 39 GB of zips | 126 GB of zips, at most 3 days on disk at once |
+| Store | 22.3 GB | about 23 GB expected |
+
+Both name their files alike from 2025-08-21 on, so each config has its own `raw_dir`.
 
 The previous source (lakeapi, Binance spot) was paid, its data is no longer available, and it has
 been removed. Nothing produced from it is comparable with the Bybit data: different exchange,
@@ -15,7 +23,7 @@ different feed, different sampling.
 - One zip per UTC day: `{base_url}/{market}/{SYMBOL}/{YYYY-MM-DD}_{SYMBOL}_ob{DEPTH}.data.zip`, with
   `base_url = https://quote-saver.bycsi.com/orderbook`. Fetched directly by URL; the web page's
   one-week selection limit does not apply.
-- The zip holds one JSON-lines file of snapshot and delta messages for the 200-level book.
+- The zip holds one JSON-lines file of snapshot and delta messages for the full published book.
 - A day saved by a browser into the raw directory, zipped or unzipped
   (`…_ob200.data`), is used as-is and never downloaded again.
 

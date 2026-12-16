@@ -39,8 +39,10 @@ Bybit spot BTCUSDT, from Bybit's public historical archive: one zip of JSON-line
 day, a 200-level book as a snapshot followed by deltas. Observed format, cadence and day boundaries:
 `bybit-format-notes.md`. The earlier Binance data from lakeapi is gone and not comparable.
 
-**New work moves to the Binance perpetual and second-based data** (decision 37, ADR 0008, 2026-12-16).
-This contract describes what is built, on Bybit spot; the new source and its schema are open.
+**New work uses Bybit's linear perpetual** (ADR 0009, 2026-12-16): the same archive, format and schema,
+stored in `lob/bybit-linear-BTCUSDT/`. What differs: the archive holds 500 levels per side before
+2025-08-21 and 200 from then on; the push grid is 100 ms on every day checked, with no switch; the
+model's grid is 1,000 ms. The numbers below were measured on spot.
 
 ## Day file schema
 

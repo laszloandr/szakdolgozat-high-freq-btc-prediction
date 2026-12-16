@@ -6,9 +6,10 @@ and in the old README were not, and must not be used as targets or sanity checks
 This document defines **rules**. Every value (date ranges, horizon, threshold, fees, latency) lives
 in `configs/` and belongs to the user — see `.claude/rules/config.md`.
 
-**2026-12-16 (ADR 0008):** new work moves to the Binance perpetual and second-based data. The rules below
+**2026-12-16 (ADR 0009):** new work moves to Bybit's linear perpetual on a 1-second grid. The rules below
 (splits, no look-ahead, paired comparison, closed test split) stay; the dates, horizon, threshold, fee,
-utility weights, order book baselines and ablation were set for Bybit spot and are decided again.
+utility weights, order book baselines and ablation were set for Bybit spot. Dates and fee are decided
+again (ADR 0009 A), the rest is open. Past volatility joins the baselines for "does it move".
 
 ## Splits
 

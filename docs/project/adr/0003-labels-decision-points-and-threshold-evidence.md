@@ -5,8 +5,8 @@
   - Section B: rules fixed earlier elsewhere, restated here because phase 4 implements them.
   - Section C: proposals, approved by the developer on 2026-12-12 (C1–C7, the recommended options).
   - Section D: open values, set at the phase-4 gate or later.
-  - **2026-12-16 (ADR 0008):** the project moves to the Binance perpetual. Fee (A5), horizon and
-    threshold (A6) hold for the Bybit spot data only and are decided again.
+  - **2026-12-16 (ADR 0008, 0009):** the project moves to Bybit's linear perpetual. Fee (A5), horizon
+    and threshold (A6) hold for the Bybit spot data only. The new fee is 11 bps; the threshold is open.
 - **Deciders:** the developer (decisions and values), Claude (evidence, wording and proposals).
 - **Related:**
   - `implementation-plan.md` §4 (phases 4 and 5) and §6 (decisions 6, 7, 11, 18, 19);
@@ -161,8 +161,8 @@ phase-4 evidence and sets no value.
    - Rejected: the derivatives (perpetual) fees of 2 bps maker and 5.5 bps taker per side (4–11 bps
      a round trip), which the developer first looked at: another market, with a basis to the spot
      price and funding payments.
-     **Reopened 2026-12-16 (developer, ADR 0008):** the data now comes from a perpetual too, on
-     Binance.
+     **Reopened 2026-12-16 (developer, ADR 0008, 0009):** the data now comes from the perpetual
+     itself.
    - Still open in decision 11: latency, position sizing and streak length.
 
 6. **Horizon and threshold (phase-4 gate, 2026-12-12): 10 minutes and 20 bps.**

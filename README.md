@@ -22,9 +22,10 @@ The data source has also changed: the old results used Binance data from lakeapi
 available. The rebuilt pipeline uses Bybit's free historical order book archive, so nothing from before
 is comparable.
 
-**Since 2026-12-16 the project is moving on to the Binance perpetual and second-based data**
-([ADR 0008](docs/project/adr/0008-binance-perpetual-and-second-based-data.md)). Nothing of that is built
-yet; what follows describes the pipeline on Bybit spot.
+**Since 2026-12-16 the project is moving on to Bybit's linear perpetual on a 1-second grid**
+([ADR 0009](docs/project/adr/0009-bybit-linear-perpetual-on-a-one-second-grid.md), config
+`configs/bybit-perp-btcusdt.yaml`). The ingest and the features support it; no model has run on it yet.
+The results so far are from Bybit spot.
 
 The pipeline is being rebuilt as a tested, reproducible local package (`src/hft/`). Plan and progress:
 [`docs/project/implementation-plan.md`](docs/project/implementation-plan.md). The package so far

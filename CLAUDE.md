@@ -6,11 +6,13 @@ which is gone and not comparable). It compares a DeepLOB network against simple 
 the signal in a backtest that includes costs. A result is a set of metrics produced under
 `docs/project/evaluation-protocol.md`; nothing else counts.
 
-**Change of direction (2026-12-16, ADR 0008).** New work moves to the **Binance perpetual** (lower fees) and
-**second-based data**, with a trading horizon of at least 5, ideally 10 minutes. The Bybit spot
-experiments stop. Nothing of the new direction is built or planned yet: it starts with `/plan`, and the
-data source comes first, because Binance's free archive has trades but no order book by price level,
-which DeepLOB needs. Everything below describes what exists, on Bybit spot.
+**Change of direction (2026-12-16, ADR 0008 and 0009).** New work uses **Bybit's linear perpetual**
+(BTCUSDT, long and short, 11 bps a taker round trip) on a **1-second grid**, with a trading horizon of 5
+to 10 minutes. The Bybit spot experiments stop. The ingest, features and label evidence support it
+(`configs/bybit-perp-btcusdt.yaml`, branch `refactor/bybit-perpetual`); the full ingest has not run yet.
+Next: the ingest (the developer starts it), a quality report with a validity review, trades, then the
+steps K1–K6 of ADR 0009 E: simple models first, a network only if they show a direction signal. Numbers
+and values below are from Bybit spot unless they say otherwise.
 
 This project follows the lightweight data science framework in `.claude/` (see `.claude/README.md`).
 
@@ -80,7 +82,7 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 | Set up the environment | `uv sync` (Python 3.14, macOS arm64 only: `[tool.uv] environments`) |
 | Fast check (lint + fast tests) | `./scripts/check` |
 | All tests | `uv run pytest` |
-| Run the whole pipeline | `uv run hft run --config configs/<name>.yaml` |
+| Run the whole pipeline | `uv run hft run --config configs/<name>.yaml` (perpetual: add `--to label_report` until `labels` is decided) |
 | Smoke run (synthetic days, seconds) | `./scripts/smoke` |
 | Run one step / a section | `uv run hft run --config … --from <stage> --to <stage>` |
 | List, show, compare runs | `uv run hft runs list --config …`, `… runs show <id> --config …`, `… runs diff <a> <b> --config …` |
@@ -92,7 +94,7 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 | Time the horizon pilot (2 minutes) | `uv run hft pilot-horizon --rehearse --config configs/bybit-spot-btcusdt.yaml` |
 | Horizon pilot (about 1 h 45 min; the user runs it) | `caffeinate -i uv run hft pilot-horizon --config configs/bybit-spot-btcusdt.yaml` |
 | Analyse a pilot again without training | `uv run hft pilot-report <run_id> --config …` |
-| Ingest the order book (hours; the user runs it) | `uv run hft ingest run --config configs/bybit-spot-btcusdt.yaml` |
+| Ingest the order book (about 9 hours; the user runs it) | `caffeinate -i uv run hft ingest run --config configs/bybit-perp-btcusdt.yaml` |
 | Ingest one component | `uv run hft ingest download\|convert\|verify --config … --date D`, `… cleanup [--date D] [--dry-run]` |
 | Per-day ingest status | `uv run hft ingest report --config …` |
 
@@ -103,8 +105,8 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
 | Code | `src/hft/` (runner in `src/hft/runner/`, stage list in `src/hft/pipeline.py`, one config section per module in `src/hft/sections/`) |
 | Tests | `tests/` (shared helpers in `tests/helpers.py`; synthetic book days in `tests/book_factory.py`) |
 | Configuration | `configs/` (`smoke.yaml`: synthetic days written by `scripts/smoke`, `data_root: .smoke`) |
-| Input data (immutable) | `<data_root>/lob/bybit-spot-BTCUSDT/` (`~/hft-data`), outside the repo and outside cloud-synced folders |
-| Raw archive files (transient) | `ingest.raw_dir` (`~/data/lob-raw`); deleted once their day is verified |
+| Input data (immutable) | `<data_root>/lob/bybit-linear-BTCUSDT/` (`~/hft-data`; of spot only `_manifest` is kept), outside the repo and outside cloud-synced folders |
+| Raw archive files (transient) | `ingest.raw_dir` (`~/data/lob-raw-perp`; never shared with spot, the file names are the same); deleted once their day is verified |
 | Stored intermediate results | `<data_root>/cache/<stage>/<key>/` (for example the feature cache, about 45 GiB (48 GB) for the full period, 47 columns) |
 | Runs | `<data_root>/runs/<run_id>/` |
 | Notebooks | viewers over finished runs only, committed without outputs |
@@ -152,7 +154,8 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
   0003: labels, decision points and the threshold evidence; 0004: toolchain and process decisions; 0005: the windowed dataset, sample reading and the
   data-path measurement; 0006: the window pilot and the
   asymmetric, clustered evaluation; 0007: the horizon pilot, the simple signals and clusters on a
-  relative scale; 0008: the move to the Binance perpetual and second-based data)
+  relative scale; 0008: the move to a perpetual and second-based data; 0009: Bybit's linear perpetual on
+  a 1-second grid, the roadmap K1–K6)
 - `docs/project/evaluation-protocol.md`: splits, labels, metrics, baselines, backtest rules
 - `docs/project/file-map.md`: which original file becomes which module
 - `docs/project/modelling-logic.md`: the whole target flow from order book to result, step by step
@@ -212,16 +215,17 @@ Decided so far:
   directional clusters and the success gate (34, ADR 0006 A7–A9); after the window pilot, the
   horizon pilot before the ablation, against four simple signals and a logistic regression (35),
   and clusters on a relative scale (36) (ADR 0007);
-- on 2026-12-16: the Binance perpetual instead of Bybit spot and second-based data instead of the
-  200 ms grid (37); a trading horizon of at least 5, ideally 10 minutes, 10 s as a reference only (38)
-  (ADR 0008).
+- on 2026-12-16: a perpetual instead of spot and second-based data instead of the 200 ms grid (37); a
+  trading horizon of 5 to 10 minutes, 10 s as a reference only (38) (ADR 0008); the same day, Bybit's
+  linear perpetual instead of Binance, period, splits, 11 bps, 2 s gap threshold (37), trades before the
+  first models (39), deletion of the spot data (40), the order K1–K6 (41) (ADR 0009).
 
-Still open, for the new direction (ADR 0008 C):
-- the data source and, with it, whether DeepLOB stays the model under test and what the thesis asks;
-- what "second-based" means exactly; contract, period and splits; whether the Bybit store is kept;
-- fee, maker or taker, funding, latency; horizon (5, 10 minutes or both) and threshold.
+Still open, for the new direction (ADR 0009, "Open"):
+- threshold, and 5, 10 minutes or both (K1);
+- window, stride, σ floors, utility weights, from the perpetual's train days;
+- latency, sizing and funding (K4); the fee's confirmation in the developer's account.
 
-Open on the Bybit spot data; they wait for that plan:
+Left open on the Bybit spot data; taken again when a step of the new direction needs them:
 - the ablation's window (20), training stride (19), epochs and number of seeds;
 - margin, confidence level and block length of the ablation's retention rule (24): deferred; the
   plan for E0 must ask for them before any ablation run;
@@ -230,7 +234,6 @@ Open on the Bybit spot data; they wait for that plan:
 - latency, sizing and streak length (the fee is decided; 11, ADR 0003 D);
 - MLflow: deferred (decision 5); reopen when comparing more than about 20 runs with `runs diff`
   becomes slow (plan §2.3);
-- a trades source for traded volume;
 - the training-period experiment R1 (ADR 0002 C1, awaits approval);
 - the calibration bins (phase-7 plan) and, later, a confidence cut-off for trading and any
   recalibration (27);

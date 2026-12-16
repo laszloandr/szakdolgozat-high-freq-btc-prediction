@@ -2,6 +2,8 @@
 
 - **Status:** the direction (section A) is decided, 2026-12-16. Everything in section C is open.
   Nothing is built, configured or downloaded.
+- **Superseded in part the same day (ADR 0009):** the exchange (A2) becomes Bybit, and section C is
+  answered there. A1 and A3–A5 stay. Section B stays as the record of Binance's archive.
 - **Deciders:** the developer (the change and its reason), Claude (archive check, wording).
 - **Related:** ADR 0001 (Bybit spot source), ADR 0002 A1 (200 ms grid), ADR 0003 A5–A6 (fee,
   horizon, threshold), ADR 0006 E and ADR 0007 E (the pilots); `implementation-plan.md` §6

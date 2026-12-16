@@ -1,10 +1,20 @@
 # Implementation plan
 
-**Change of direction, 2026-12-16 (developer, decisions 37 and 38, ADR 0008).** The project moves to the
-Binance perpetual and second-based data, with a trading horizon of at least 5, ideally 10 minutes. The
-Bybit spot experiments stop. Phases 0–5 stay as built; phases 6–10 below were planned for Bybit spot and
-are revised in the plan for the new direction, which does not exist yet. Open decisions about the
-ablation on the Bybit data (9, 10, 19, 20, 24, 32) wait for that plan.
+**Change of direction, 2026-12-16 (developer, decisions 37–41, ADR 0008 and 0009).** The project moves to
+Bybit's linear perpetual on a 1-second grid, with a trading horizon of 5 to 10 minutes. The Bybit spot
+experiments stop. Phases 0–5 stay as built; phases 6–10 below were planned for Bybit spot, and their
+experiments are replaced by the steps K1–K6 (ADR 0009 E). Open decisions about the ablation on the spot
+data (9, 10, 19, 20, 24, 32) are taken again when a step needs them.
+
+| Step of the new direction | Status |
+|---|---|
+| Ingest for the linear market, optional publication switch, config (ADR 0009 C) | built 2026-12-16, branch `refactor/bybit-perpetual` |
+| Rehearsal, download to labels | done 2026-12-16 on four days, no deviation (ADR 0009) |
+| Deletion of the spot data (ADR 0009 D) | done 2026-12-16: 113 GB; manifests, reports and runs kept |
+| Full ingest of 593 days | next; the developer runs it |
+| Quality report and validity review | after the ingest |
+| Trades (ADR 0009 A7) | after the ingest, before K2 |
+| K1–K6 | not started |
 
 Status:
 - Approved on 2026-12-05.
@@ -117,7 +127,7 @@ Status:
   - found 2026-12-16: the report ranks by the log-odds and ignores P(FLAT) (D21, open);
   - designed 2026-12-16, not approved and not run: a 10-second experiment and a 5/10-minute pilot
     (ADR 0007 F);
-  - next: the plan for the Binance perpetual (`/plan`), starting with the data source (ADR 0008 B, C).
+  - next: the new direction (table above, ADR 0009).
 - Earlier steps:
   - Decisions 7 (phase-3 values), 8 and 13 were taken on 2026-12-06.
   - Proposals 14–20 were recorded on 2026-12-07 (§6).
@@ -262,7 +272,7 @@ framework.
 | Deferred | Reopen when |
 |---|---|
 | `hft replay` (batch/online parity, old phase 10) | A live feed is decided on (`local-pipeline-requirements.md` §7 already rules out live trading for now) |
-| `bars()` and `trades` ingestion | A model needs traded volume (existing DECISION in `data-contract.md`). **Likely reopened by decision 37:** Binance's free archive has trades of the perpetual and no order book by level (ADR 0008 B) |
+| `bars()` and `trades` ingestion | A model needs traded volume (existing DECISION in `data-contract.md`). **Reopened by decision 39:** Bybit's archive has every trade of the perpetual (ADR 0009 B) |
 | Walk-forward mode | A single chronological split gives results worth stress-testing |
 | `hft runs gc`, run lock, OS notification | Disk fills, two heavy jobs collide, or a training run exceeds about an hour. Each is small; none is needed on day one. |
 | MLflow | Comparing more than about 20 runs by `runs diff` becomes slow |
@@ -844,8 +854,8 @@ can be built and tested on synthetic predictions as soon as `Predictions` exists
 | Metrics | Gross and net P&L (compounded, and labelled as such), number of trades, turnover, average holding time, win/loss/zero-move counts, max drawdown, Sharpe on daily net returns annualised on calendar days, buy-and-hold over the same period |
 | Validation | Config rejects zero fee or zero latency unless `frictionless_diagnostic: true`, which marks the run `provisional` |
 
-**Risks.** The fee was decided for Bybit spot (0.1 % per side, 20 bps a round trip, ADR 0003 A5); the
-Binance perpetual needs a new one, with funding (decision 37).
+**Risks.** The fee for the perpetual is 11 bps a round trip, without funding (ADR 0009 A5; it was 20 bps on
+spot, ADR 0003 A5).
 Latency, sizing and streak length strongly drive the result and belong to the user (decision 11).
 **Acceptance.** These are the acceptance tests for D6:
 - An alternating strategy on a flat path loses about `n_trades × (spread + 2 × fee)`.
@@ -930,8 +940,8 @@ Recommendations are marked. Values are never chosen in code (`.claude/rules/conf
 | 8 | DeepLOB input layout (N13) | **Decided 2026-12-06: per level `[ask_p, ask_s, bid_p, bid_s]`**, as the 1×2 stride-2 convolutions assume: the first pairs price with size, the second ask with bid at the same level. The rejected all-bids-then-all-asks block paired adjacent same-side levels in the second convolution. |
 | 9 | LSTM dropout | None (the current effective behaviour), or real dropout on the LSTM output with a value from config. |
 | 10 | Batch size | **No micro-batches and no gradient accumulation: approved with the plan (§2.2, 2026-12-05; ADR 0004 A6). Still open: batch 1,024, mean loss, lr 1e-3 (recommended).** (2026-12-15: 1,024 does not fit on MPS at `W` = 1500; the window pilot uses 256 and lr 1e-3, ADR 0006 A3.) This is what effectively ran: AdamW's update barely changes when the loss is summed rather than averaged. Or another value, chosen by the user. |
-| 11 | Backtest values | Fee per side, latency, position sizing, streak length. The config refuses zeros unless the run is marked a diagnostic. **Fee decided 2026-12-12 (ADR 0003 A5):** Bybit spot, 0.1 % (10 bps) per side, taker on both legs, 20 bps a round trip; the spread is paid by filling at the ask and the bid, not added. **Still open:** latency, sizing, streak length. **2026-12-16 (decision 37):** the fee is decided again for the Binance perpetual (about 10 bps a taker round trip, to be confirmed), with funding. |
-| 12 | Trades source | Defer until a model needs traded volume. The order book archive has no trades; a second source would be needed. Traded volume and the aggressor side are among the strongest short-term signals, so this is the largest remaining source of information. Whether Bybit's public archive has spot trades for the whole period is unverified; checking it is a small task the developer can ask for. A new source means a new ADR and an ingest extension. **2026-12-16:** Binance's archive has trades of the perpetual with the aggressor side from 2019 on (ADR 0008 B); the source is part of the next plan. |
+| 11 | Backtest values | Fee per side, latency, position sizing, streak length. The config refuses zeros unless the run is marked a diagnostic. **Fee decided 2026-12-12 (ADR 0003 A5):** Bybit spot, 0.1 % (10 bps) per side, taker on both legs, 20 bps a round trip; the spread is paid by filling at the ask and the bid, not added. **Still open:** latency, sizing, streak length. **2026-12-16 (decision 37):** the perpetual's taker fee, 11 bps a round trip, without funding; the developer confirms it in their account (ADR 0009 A5). |
+| 12 | Trades source | Defer until a model needs traded volume. The order book archive has no trades; a second source would be needed. Traded volume and the aggressor side are among the strongest short-term signals, so this is the largest remaining source of information. Whether Bybit's public archive has spot trades for the whole period is unverified; checking it is a small task the developer can ask for. A new source means a new ADR and an ingest extension. **Decided 2026-12-16 (developer, decision 39):** Bybit's archive has every trade of the perpetual with the aggressor side (ADR 0009 B). |
 | 13 | Time base for features and labels (phase 3) | **Decided 2026-12-06: one fixed 200 ms grid for every day; the value at grid point `g` is the book after the last row with `ts ≤ g`.** Evidence: 87.5–99.9 % of 200 ms intervals contain a row on the sample days, while a 100 ms grid is only about half filled before 2026-03-19. The 100 ms data contains every 200 ms state, so the period is homogeneous and a window of N steps is always N × 200 ms. Rejected: per-message rows with time-only windows (a fixed row count would mean different durations), and restricting the period to one side of the switch. |
 | 14 | `norm_scope` (phase 3) | **Decided 2026-12-07: per kind.** The level block gets one mean/std pair for all prices and one for all sizes, for every price representation: a single shift and scale keeps the levels in order and the distances between them in proportion, whereas per column would shift each level to mean 0 and erase the ladder. Every auxiliary column gets its own pair. |
 | 15 | Zero or near-zero σ (phase 3) | **Decided 2026-12-08.** The level block (per kind) fails the stage on σ = 0 or a non-finite σ, which only broken data can cause. Each enabled auxiliary column is scaled by `max(std, sigma_floor[col])`, with a floor in its own unit (messages, ms, BTC, …), because auxiliary columns can legitimately be (nearly) constant: `update_count` with perfectly regular publication, `book_age_ms` with messages exactly on the grid. Config validation requires a floor for every enabled auxiliary column. A day on which a floor binds is recorded in its statistics and in the stage report. A floor rather than "set the column to 0", because it also covers a tiny non-zero σ. **Still open: the floor values**, which the developer sets from the phase-3 report: per column, the distribution of the 5-day rolling σ (the value the floor is compared with) next to the single-day σ, on **train days only**. **Floor values (2026-12-08, ADR 0002 A18):** for each model auxiliary column, 0.5 × its smallest 5-day rolling σ on train days, written into config as a number in phase 5. Values: `mid_return` 5.6·10⁻⁶, `obi_l1` 0.250, `obi_l10` 0.176, `net_ofi` 0.088 BTC, `absolute_ofi_sum` 0.078 BTC, `net_ofi_deep` 0.179 BTC (A19). **In config since 2026-12-12 (ADR 0005 A4):** these rounded values, all six always. |
@@ -956,8 +966,11 @@ Recommendations are marked. Values are never chosen in code (`.claude/rules/conf
 | 34 | Asymmetric utility and directional clusters (phases 6–8) | **Decided 2026-12-15 (developer, ADR 0006 A7–A9):** next to the point metrics, a utility matrix (correct +1, missed −0.1, signal on FLAT −1.3, opposite −3.6, from the train moves net of the fee), confidence–coverage curves, causal clusters on 1, 5, 10 and 15 minutes, and a success gate that a FLAT-only model cannot pass. Training stays cross-entropy; everything is computed from stored probabilities. Confirmed the same day: the gate reads the 5-minute scale at `p < 0.05`, 60 s episode gap, 10 calibration bins; and three stricter rules after the validity review (ADR 0006 D, W1–W3): a verdict must also exceed the seed noise, clusters must beat the null on the hit rate too, signals must be sharper than the baselines at equal coverage. |
 | 35 | Horizon pilot before the ablation (phase 6) | **Decided 2026-12-15 (developer, ADR 0007 A1–A5):** variant A of the window pilot at 10 s, 30 s, 1, 2, 5 and 10 minutes, each with the 1/3 quantile of train `\|r\|` as threshold, 3 seeds, against `obi_l1`, `obi_l10`, `net_ofi`, `net_ofi_deep` and a logistic regression on the six auxiliary features; the question is whether DeepLOB orders the direction within a day better than every one of them. Every horizon is judged on its own; a neighbouring yes is reported, not required. Brings forward what ADR 0003 A6 and ADR 0002 C4 deferred until after the ablation; `labels` stays at 600 s and 20 bps until decided. **Run 2026-12-15 (`20261215T211821Z-08b7c2`, ADR 0007 E):** not shown at any horizon; the logistic regression is better at 2, 5 and 10 minutes. |
 | 36 | Clusters on a relative scale (phases 6–8) | **Decided 2026-12-15 (developer, ADR 0007 A6, B1–B6):** scores are measured against their previous 5 days (median, MAD), a vote is a deviation of 1; consistency and correctness stay apart, joined by the agreement-weighted gross return above a shuffled-days null; compared with isolated votes, also at equal strength. The absolute rule and the gate of decision 34 stay. **2026-12-16:** its ranking of the probabilistic scorers is to be fixed first (D21). |
-| 37 | Market, exchange and granularity | **Decided 2026-12-16 (developer, ADR 0008 A):** the perpetual future on Binance instead of Bybit spot, for the lower fees; second-based data instead of the 200 ms grid; the Bybit spot experiments stop. **Open (ADR 0008 C):** the data source (Binance's free archive has trades, but no order book by level), whether DeepLOB stays the model under test, what "second-based" means exactly, contract, period and splits, fee, funding and latency, threshold. |
-| 38 | Trading horizon | **Decided 2026-12-16 (developer, ADR 0008 A4):** at least 5 minutes, ideally 10; the objective is not moved because shorter horizons are easier to predict, 10 s is a reference only. **Open:** 5, 10 or both, and the threshold, from the new data's train days. |
+| 37 | Market, exchange and granularity | **Decided 2026-12-16 (developer, ADR 0008 A):** the perpetual future on Binance instead of Bybit spot, for the lower fees; second-based data instead of the 200 ms grid; the Bybit spot experiments stop. **Changed the same day (developer, ADR 0009 A):** Bybit's linear perpetual instead of Binance, whose only free order book is incomplete; a 1-second grid over a per-message store; period 2025-05-01 – 2026-12-14; splits as before with the test split to 12-14; 11 bps a round trip. |
+| 38 | Trading horizon | **Decided 2026-12-16 (developer, ADR 0008 A4):** at least 5 minutes, ideally 10; the objective is not moved because shorter horizons are easier to predict, 10 s is a reference only. **Open:** 5, 10 or both, and the threshold, from the new data's train days (K1). |
+| 39 | Trades | **Decided 2026-12-16 (developer, ADR 0009 A7):** Bybit's trades of the perpetual join the book before K2, as a store of their own, summed to buy and sell volume per second. |
+| 40 | Spot data | **Decided 2026-12-16 (developer, ADR 0009 D):** deleted after the rehearsal; manifests, reports and runs stay. |
+| 41 | Order of the experiments | **Decided 2026-12-16 (developer, ADR 0009 E):** K1–K6; simple models first, a network only if they show a direction signal. |
 
 ---
 
@@ -967,7 +980,7 @@ Recommendations are marked. Values are never chosen in code (`.claude/rules/conf
 |---|---|---|
 | Corrected labels show little or no edge over baselines | The thesis result changes | Expected under refactor rule 2. The baselines and per-day spread make a null result reportable rather than a failure. |
 | Thesis deadline versus a 10-phase plan | Pressure to skip ahead to training | The ordering guarantees that the first trained number is valid. If time is short, P9 and P10 shrink; P3–P5 and P7's alignment tests do not. |
-| No free order book of the Binance perpetual by price level (ADR 0008 B) | DeepLOB has no input; the thesis question may change | Settle the source first in the next plan, before any code |
+| No direction signal at 5–10 minutes on the perpetual either (ADR 0009 B) | No profitable strategy | K2 asks it with simple models first; a cleanly measured negative result is a possible outcome |
 | Laptop training throughput | Long runs, interruptions | Measure on one real day in P7 before choosing budgets; checkpoint and resume; `caffeinate` in the documented command |
 | Scope creep in the runner | Weeks spent on infrastructure | Ordered list, three JSON files, no plugin system; anything more needs a named requirement |
 | Real data contradicts assumptions (schema, timezone, duplicate rate) | Rework in P2/P3 | Inspect the first real day before P3 starts; update `data-contract.md` from observation |

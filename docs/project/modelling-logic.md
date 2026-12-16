@@ -15,10 +15,9 @@ The decisions behind the feature pipeline and the experiments are recorded in
 `adr/0002-feature-representation-and-ablation.md`, those behind the labels and the fee in
 `adr/0003-labels-decision-points-and-threshold-evidence.md`.
 
-**2026-12-16 (ADR 0008):** the project moves to the Binance perpetual and second-based data, with a trading
-horizon of at least 5, ideally 10 minutes. This document describes the flow as built and planned on
-Bybit spot. Sections 1–8 and 11 change with the new source, which is still open; the rules against
-look-ahead do not.
+**2026-12-16 (ADR 0009):** the project moves to Bybit's linear perpetual on a 1-second grid, with a trading
+horizon of 5 to 10 minutes. This document describes the flow with the values of Bybit spot. The flow
+itself and the rules against look-ahead stay; grid step, fee, threshold and window change.
 
 ## Glossary
 
