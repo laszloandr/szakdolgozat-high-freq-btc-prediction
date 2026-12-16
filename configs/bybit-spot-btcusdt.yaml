@@ -121,3 +121,63 @@ bench_threads:                  # `hft bench-threads`: batch preparation on thre
     - {price: raw, volume: raw, aux: []}
     - {price: bps, volume: log1p,
        aux: [mid_return, obi_l1, obi_l10, net_ofi, absolute_ofi_sum, net_ofi_deep]}
+
+evaluation:                     # ADR 0006 A6-A9, developer 2026-12-15; applied to stored probabilities
+  utility:                      # relative to a correct signal; from train days net of the 20 bps fee:
+    correct: 1.0                #   right +15 bps, on FLAT -20, opposite -55
+    missed: -0.1
+    false_signal: -1.3
+    opposite: -3.6
+  utility_lenient: {correct: 1.0, missed: -0.1, false_signal: -0.5, opposite: -2.0}   # sensitivity
+  cost_bps: 20                  # the round-trip fee (ADR 0003 A5)
+  coverage_levels: [0.005, 0.01, 0.02, 0.05, 0.10]
+  calibration_bins: 10
+  clusters:
+    scales_s: [60, 300, 600, 900]
+    primary_scale_s: 300        # the scale the gate reads
+    vote_min: 0.2               # |P(UP) - P(DOWN)| below this is no vote
+    open_agree: 0.6
+    open_oppose: 0.2
+    close_agree: 0.4
+    close_oppose: 0.4
+    episode_gap_s: 60
+  # null_metrics, equal_coverage and seed_noise: stricter rules after the validity review, before
+  # any result (ADR 0006 D); [precision], false and false give the rules as first approved
+  gate: {min_coverage: 0.005, min_days: 20, null_alpha: 0.05, null_metrics: [precision, hit_rate], equal_coverage: true}
+  comparison: {block_days: 5, confidence: 0.95, samples: 10000, permutations: 1000, seed: 0, seed_noise: true}
+
+pilot:                          # `hft pilot-window` (ADR 0006 A1-A5, developer 2026-12-15); input E0
+  variants:
+    A: {window: 100, row_step: 1}     # 20 s at 200 ms
+    B: {window: 7, row_step: 15}      # 18 s at 3 s
+    C: {window: 1500, row_step: 1}    # 5 min at 200 ms
+    D: {window: 100, row_step: 15}    # 5 min at 3 s
+  history_rows: 1500            # every variant needs C's history: the same decision points
+  device: mps
+  compile: true                 # about 40 % faster on MPS
+  seeds: [0, 1, 2]
+  epochs: 4                     # fixed, no early stopping
+  batch_size: 256               # 1,024 does not fit beside W = 1500
+  learning_rate: 1.0e-3
+  weight_decay: 1.0e-4
+  train_stride: 300             # one sample a minute, 642 thousand an epoch
+  train_chunk_days: 32          # memory beside C
+  val_stride: 300               # epochs 1-3
+  final_val_stride: 50          # the last epoch: every 10 s, for the clusters
+  max_hours: 4
+  rehearsal_steps: 60
+
+pilot_horizon:                  # `hft pilot-horizon` (ADR 0007, developer 2026-12-15); trains with `pilot`
+  variant: A                    # 20 s at 200 ms
+  horizons:                     # threshold: the 1/3 quantile of |r| on train days (label_report)
+    - {horizon_s: 10, threshold_bps: 0.25}
+    - {horizon_s: 30, threshold_bps: 0.86}
+    - {horizon_s: 60, threshold_bps: 1.35}
+    - {horizon_s: 120, threshold_bps: 1.99}
+    - {horizon_s: 300, threshold_bps: 3.24}
+    - {horizon_s: 600, threshold_bps: 4.74}   # `labels` with balanced classes instead of 20 bps
+  flow_s: 1                     # net_ofi, net_ofi_deep as single signals; stronger than 20 s on train
+  logistic_s: [0.2, 1, 20]      # last row, last second, the whole window of variant A
+  top_share: 0.01
+  relative: {history_days: 5, vote_min: 1.0, clip: 5.0}   # fixed before any outcome was read
+  max_hours: 3

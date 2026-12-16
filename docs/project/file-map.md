@@ -38,3 +38,9 @@ half-tick mid, D2, D15); nothing of it was kept. `gpu_loaders.py` itself moves i
 Handled in phase 5: `gpu_loaders.py` moved to `hft/datasets/windows.py` and rewritten
 (`WindowDataset`, ADR 0005). Only the idea of index-based windows with a stride was kept; the GPU
 cache, the labels, the fractional split and the random validation sampler are gone.
+
+Handled in phase 6: `deeplob_optimized.py` moved to `hft/models/deeplob.py` and rewritten after the
+paper (ADR 0002 A15). File discovery, the import-time prints and CUDA calls, the timing calls, the
+32 filters and the four-branch Inception are gone. The training loop (`hft/train/loop.py`) and the
+metrics (`hft/eval/`) are new code; `III_single_model_parallelism.py` and `IV_validation.py` are
+replaced and removed in phase 7.

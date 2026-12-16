@@ -7,7 +7,7 @@ the code does not match the description, stop and tell the user.
 D1–D13 were checked against the code in `discovery-report.md`. Where that report contradicted an
 entry, the entry has been corrected (D4, D6, D8, D9, D13). D14–D18 are defects that the report found
 and this list had missed. D19 was found in the 2026-12-08 check against the paper (ADR 0002 A15). D20 was found by the
-phase-5 validity review (2026-12-13, ADR 0005 C).
+phase-5 validity review (2026-12-13, ADR 0005 C). D21 was found on 2026-12-16 while the horizon pilot was read (ADR 0007 E).
 The Phase column refers to `implementation-plan.md` §4.
 
 ## Status
@@ -21,19 +21,20 @@ The Phase column refers to `implementation-plan.md` §4.
 | D5 | Label threshold was only ever applied to z-scores | high | 4 | done (phase 4, PR #6: legacy α in config as a comment; `label_report` evidence from train days, run `20261212T120755Z-0554c0`; the developer set 20 bps at 10 minutes on 2026-12-12, ADR 0003 A6) |
 | D6 | Backtest ignores costs, spread, latency | high | 8 | open |
 | D7 | Raw files overlap; `origin_time` unreliable | medium | 2 | superseded (the lakeapi/Binance source is gone; the Bybit ingest writes one file per day with `ts` as the clock and sequence checks) |
-| D8 | Import-time CUDA side effects and CUDA-only code paths | blocker on macOS | 1, 6 | in progress (phase 1: `hft.device`, import-silence and forbidden-pattern tests; DeepLOB forward pass in phase 6) |
+| D8 | Import-time CUDA side effects and CUDA-only code paths | blocker on macOS | 1, 6 | in progress (phase 1: `hft.device`, import-silence and forbidden-pattern tests; phase 6: `hft.models.deeplob` runs on CPU and MPS, acceptance tests in `tests/test_deeplob.py`; phase 7: `hft.eval` complete) |
 | D9 | Duplicated and dead code, hard-coded paths | medium | 0, 1 | in progress (phase 0: duplicate and nested directory removed; phase 1: all paths from `run.data_root`, acceptance test in `tests/test_hygiene.py`; the old root scripts keep their paths until they are moved) |
 | D10 | No config, no seeds, no tests; docs and code disagree | medium | 1, 6, 7 | in progress (phase 1: validated config, `set_seed`, tests; reproducibility acceptance test in phase 7) |
 | D11 | Artefacts in git; plots embed every tick | medium | 0, 9 | in progress (phase 0: artifacts untracked; phase 1: test that no tracked file exceeds 1 MB; plots in phase 9) |
 | D12 | Documentation describes a WSL/RAPIDS setup | low | 0, 10 | in progress (phase 0: short README; phase 1: setup and smoke run in the README; full docs in phase 10) |
 | D13 | Validation round-trips through a temp parquet and couples to the training loader | medium | 7 | open |
-| D14 | Predictions are permuted in time and stamped one window early | critical | 5, 7 | in progress (phase 5: every sample carries its decision time `ts[j]`, label/feature alignment checked; phase 7: `Predictions`, sequential evaluation) |
+| D14 | Predictions are permuted in time and stamped one window early | critical | 5, 7 | in progress (phase 5: every sample carries its decision time `ts[j]`, label/feature alignment checked; phase 6: stored predictions carry the times of their batches and are refused if they differ from the points', `hft.eval.predictions`; phase 7: the final evaluation) |
 | D15 | float16 storage makes raw prices infinite | high | 3, 4 | done (phase 3: cache prices as int32 ticks, sizes float32, mid float64 from ticks; phase 4, PR #6: labels from int64 half-ticks) |
-| D16 | Evaluation parameters are not bound to the trained model | medium | 6, 7 | open |
+| D16 | Evaluation parameters are not bound to the trained model | medium | 6, 7 | in progress (phase 6: a model is saved with its `DataSpec` and label config and refuses other data; phase 7: the label check in `eval`) |
 | D17 | Failures are swallowed and output looks complete | medium | 1 (rule), all | in progress (phase 1: runner records failures and writes no output; hygiene test forbids swallowed exceptions and global warning filters) |
-| D18 | Feature column layout is implicit | low | 3, 6 | in progress (phase 3: layout fixed in `represent.level_block`, columns written to `meta.json`; model check in phase 6) |
-| D19 | DeepLOB differs from the paper: no temporal convolutions | high | 6 | open (fix decided 2026-12-08, decision 25) |
-| D20 | The backtest's signal set would depend on label existence (look-ahead by selection) | high | 8 | open (found by the phase-5 validity review, 2026-12-13) |
+| D18 | Feature column layout is implicit | low | 3, 6 | in progress (phase 3: layout fixed in `represent.level_block`, columns written to `meta.json`; phase 6: the level stack's shape fixes 4 columns per level) |
+| D19 | DeepLOB differs from the paper: no temporal convolutions | high | 6 | in progress (fixed 2026-12-15 in `hft.models.deeplob`: layer list, parameter count and receptive field in `tests/test_deeplob.py`; closed with the phase) |
+| D20 | The backtest's signal set would depend on label existence (look-ahead by selection) | high | 8 | in progress (phase 6: `WindowDataset(labelled=False)`, used by the pilot's predictions and clusters; phase 8: the backtest; found by the phase-5 validity review, 2026-12-13) |
+| D21 | The horizon report's ranking ignores P(FLAT) | medium | 6 | open (to be fixed before the relative clusters or the strongest share are used again, ADR 0008 D) |
 
 Update the Status column (`open` → `in progress` → `done (<commit>)`) at the end of each phase.
 
@@ -385,3 +386,18 @@ reports state the labelled population (every labelled decision point).
 **Acceptance test (phase 8).** A point whose horizon contains a segment change, but whose window
 does not, still produces a signal in the backtest.
 
+## D21 — The horizon report's ranking ignores P(FLAT)
+
+**Evidence.** New code, not in the original. `hft.eval.horizon_report._lean` scores DeepLOB and the
+logistic regression by `log P(UP) / P(DOWN)`. A point with P(UP) 2 % and P(DOWN) 1 % gets a higher
+score than one with 45 % and 25 %, although it almost certainly stays FLAT. The score feeds "the
+strongest 1 %" and the relative clusters, which therefore pick quiet moments for these two scorers and
+understate what they earn (ADR 0007 E). The direction AUC is not affected in the same way: it is
+computed on the moves only, where P(FLAT) plays no part. The absolute clusters
+(`hft.eval.clusters`) already use `P(UP) − P(DOWN)`.
+
+**Required behaviour.** The strongest share and the relative clusters rank a probabilistic scorer by
+`P(UP) − P(DOWN)`.
+
+**Acceptance test.** Of two points with probabilities (DOWN, FLAT, UP) of (0.01, 0.97, 0.02) and
+(0.25, 0.30, 0.45), the second ranks as the stronger UP signal.

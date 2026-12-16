@@ -7,6 +7,9 @@
   - Section C: proposals and notes; C2 and C3 approved by the developer on 2026-12-12, C4 is the
     developer's note of 2026-12-12, C1 (R1) still needs approval.
   - Section D: open values.
+  - **2026-12-16 (ADR 0008):** the project moves to the Binance perpetual and second-based data. The
+    200 ms grid (A1) is dropped for new work and the ablation is not run on the Bybit data; what
+    replaces them is open.
 - **Deciders:** the developer (decisions, values and requirements), Claude (evidence, wording and
   proposals).
 - **Related:**
@@ -332,6 +335,9 @@ so.
       `W` = 1500, for the ablation's budget and for decision 32; whether it also times `W` = 100 is
       settled in the phase-6 plan. The real config holds `W` = 1500 (it held 100 since ADR 0005
       A3). The code keeps working for any `W`.
+    - **Open again since 2026-12-15 (developer, ADR 0006):** a training run at `W` = 1500 costs about
+      13 times one at `W` = 100, so a pilot compares both lookbacks first. It also tests a 3 s spacing
+      of the rows, which this item had rejected; nothing of it is adopted before the result.
 
 21. **Calibration of the predicted probabilities (decision 27, 2026-12-12): reported for every
     evaluated model.**

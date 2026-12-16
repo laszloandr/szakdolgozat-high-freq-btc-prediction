@@ -1,6 +1,8 @@
 # ADR 0001: Bybit spot order book as the only source, stored one row per message
 
 - **Status:** accepted, 2026-12-05. Implemented in phase 2 (PR #3). Full period ingested 2026-12-06.
+- **Superseded for new work, 2026-12-16 (ADR 0008):** the project moves to the Binance perpetual and
+  second-based data. The store stays as built; no new experiment is planned on it.
 - **Deciders:** the developer (values), Claude (implementation).
 - **Related:** `implementation-plan.md` phase 2 and decisions 7 and 13; `data-download.md`;
   `data-contract.md`; `bybit-format-notes.md`; known defects D3 and D7.

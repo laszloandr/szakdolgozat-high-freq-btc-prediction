@@ -1,5 +1,5 @@
-"""Command line: `hft run`, `hft runs`, `hft ingest`, `hft bench-data`, `hft bench-chunks` and
-`hft bench-threads`.
+"""Command line: `hft run`, `hft runs`, `hft ingest`, `hft bench-data`, `hft bench-chunks`,
+`hft bench-threads`, `hft pilot-window`, `hft pilot-horizon` and `hft pilot-report`.
 
 Exit codes: 0 ok, 1 a stage or day failed (or the run stopped), 2 invalid input.
 """
@@ -20,6 +20,8 @@ from hft.datasets.chunk_bench import run_chunk_bench
 from hft.datasets.thread_bench import run_thread_bench
 from hft.runner import RunnerError, execute
 from hft.runs import diff_runs, format_diff, format_list, list_runs, show_run
+from hft.train.pilot import redo_report, run_pilot
+from hft.train.pilot_horizon import run_horizon_pilot
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -57,6 +59,26 @@ def _parser() -> argparse.ArgumentParser:
         help="batch preparation on 1, 2, 4, 8 threads over preloaded chunks (a tracked run)",
     )
     threaded.add_argument("--config", required=True, type=Path)
+    pilot = commands.add_parser(
+        "pilot-window", help="lookback against resolution: four DeepLOBs (a tracked run, hours)"
+    )
+    pilot.add_argument("--config", required=True, type=Path)
+    pilot.add_argument(
+        "--rehearse", action="store_true", help="time a few steps and project the run (minutes)"
+    )
+    ahead = commands.add_parser(
+        "pilot-horizon",
+        help="one DeepLOB per horizon against simple signals (a tracked run, hours)",
+    )
+    ahead.add_argument("--config", required=True, type=Path)
+    ahead.add_argument(
+        "--rehearse", action="store_true", help="time one horizon and project the run (minutes)"
+    )
+    again = commands.add_parser(
+        "pilot-report", help="analyse a pilot's stored predictions again, without training"
+    )
+    again.add_argument("run_id")
+    again.add_argument("--config", required=True, type=Path)
 
     ing = commands.add_parser("ingest", help="order book days: download, convert, verify, cleanup")
     steps = ing.add_subparsers(dest="action", required=True)
@@ -118,6 +140,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             result = bench(cfg, config_path=args.config, argv=full_argv)
             print(f"run {result.run_id}: {result.status} ({result.run_dir})")
             return 0 if result.status == "succeeded" else 1
+        if args.command == "pilot-window":
+            result = run_pilot(cfg, rehearse=args.rehearse, config_path=args.config, argv=full_argv)
+            print(f"run {result.run_id}: {result.status} ({result.run_dir})")
+            return 0 if result.status == "succeeded" else 1
+        if args.command == "pilot-horizon":
+            result = run_horizon_pilot(
+                cfg, rehearse=args.rehearse, config_path=args.config, argv=full_argv
+            )
+            print(f"run {result.run_id}: {result.status} ({result.run_dir})")
+            return 0 if result.status == "succeeded" else 1
+        if args.command == "pilot-report":
+            print(redo_report(cfg, args.run_id) / "report.md")
+            return 0
         if args.command == "run":
             result = execute(
                 cfg,

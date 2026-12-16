@@ -6,12 +6,20 @@ precision,
 split by fraction and sampled validation at random (D2, D4, D14, D15).
 
 **Decision points.** On each day of a split, row `j` of the feature cache is a valid decision point
-if the window `j-W+1 … j` lies in one continuous run of one block (>= 0) and `y[j] != -1`, which
-already keeps the horizon inside that block and the day. The row `j-W` before the window is read
-too, for `mid_return`; the edge rule puts it in the same block (decision 22).
+if its history `j-h+1 … j` lies in one continuous run of one block (>= 0) and `y[j] != -1`, which
+already keeps the horizon inside that block and the day. The history is the rows the window spans,
+or longer when `history_rows` says so (ADR 0006 A2). The row before the history is read too, for
+`mid_return`; the edge rule puts it in the same block (decision 22). With `labelled=False` (never
+for training) the points without a label count as well, as a live system would meet them (D20);
+their `y` is -1.
+
+**Window.** The `W` rows `j, j-s, j-2s, …` in time order, `s` = `row_step` (1 unless set): the book
+as it stood at those moments, not an average.
 
 **Sampling** (decision 19, ADR 0003 A3, ADR 0005 A2).
-- `eval_points`: every valid point, in time order (val, test, the backtest).
+- `eval_points`: every valid point, in time order (val, test, the backtest); with a `stride` only
+  the grid positions since midnight divisible by it (measurements and early epochs, never a final
+  metric). `consecutive_chunks` cuts them into chunks of neighbouring days for `load_chunk`.
 - `train_points(epoch)`: the points whose grid position since midnight is `offset(epoch)` modulo
   `train_stride`. The offsets of each cycle of `train_stride` epochs are a permutation drawn from
   (run seed, cycle), so a cycle uses every valid point exactly once. With `shuffle` the order is
@@ -33,13 +41,17 @@ auxiliary block. Computation is float64; the result is float32.
 
 **Reading.** Every sample keeps its decision time `ts[j]` (D14). Two paths give bitwise the same
 samples, both through `_normalise_rows`:
-- `read(day_idx, rows)`: from the memmaps, each sample's rows `j-W … j` normalised on their own
+- `read(day_idx, rows)`: from the memmaps, each sample's rows normalised on their own
   (the reference, and the path of the data-path measurement);
 - `read(..., data=load_chunk(days))`: `load_chunk` normalises every row of the chunk's days once
   (ADR 0005 A10), then checks the windows over them; a batch only gathers its windows. A row lies
   in about `W` / stride windows of an epoch, so the arithmetic is done once instead of that often.
   A non-finite value inside a valid window fails the load; rows outside every valid window (holes,
   unlabelled ends) are never served.
+
+**States and outcomes** (ADR 0006 B4). `state` gives the raw quantities of a decision point that a
+baseline needs and a normalised window no longer holds; it looks back only. `outcome` gives the
+realised change over the horizon, for evaluation; nothing that predicts may call it.
 
 The test split is read only with `allow_test=True`, which only `hft eval --final` passes (D4).
 """
@@ -57,7 +69,8 @@ from hft.config import Config, DatasetConfig
 from hft.datasets.npy import read_npy
 from hft.datasets.splits import Split, days
 from hft.features.normalize import Moments, ZeroSigmaError, stats_for, zscore
-from hft.features.represent import STORED_AUX, aux_column, level_block
+from hft.features.represent import STORED_AUX, aux_column, level_block, mid_half_ticks
+from hft.labels.forward import forward_change, horizon_steps
 
 _DAY_NS = 86_400_000_000_000
 
@@ -72,12 +85,34 @@ class Batch:
 
     level: np.ndarray  # float32 [B, W, 4 * depth], layout [ask_p, ask_s, bid_p, bid_s] per level
     aux: np.ndarray  # float32 [B, W, K], the configured auxiliary columns in schema order
-    y: np.ndarray  # int64 [B]: DOWN 0, FLAT 1, UP 2
+    y: np.ndarray  # int64 [B]: DOWN 0, FLAT 1, UP 2; -1 only with `labelled=False`
     ts: np.ndarray  # int64 [B]
     day: np.ndarray  # int32 [B]
 
 
 Points = tuple[np.ndarray, np.ndarray]  # (day index int32, row int64)
+
+
+@dataclass(frozen=True)
+class PointState:
+    """Raw quantities at decision points, from the point and the past only. Mids in half-ticks."""
+
+    ts: np.ndarray  # int64 [n]: the decision time
+    mid2: np.ndarray  # int64 [n]
+    past_change: np.ndarray  # int64 [n]: mid2 now minus one horizon ago; 0 where it does not exist
+    past_mid2: np.ndarray  # int64 [n]: mid2 one horizon ago; 0 where it does not exist
+    has_past: np.ndarray  # bool [n]: the past horizon lies in the point's block and day
+    obi_l1: np.ndarray  # float64 [n]: level-1 size imbalance, bid minus ask over their sum
+    block: np.ndarray  # int32 [n]
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """What happened after decision points: for evaluation only."""
+
+    change: np.ndarray  # int64 [n]: mid2 one horizon later minus now; 0 where it does not exist
+    exists: np.ndarray  # bool [n]
+    y: np.ndarray  # int64 [n]: the label, -1 without one
 
 
 @dataclass(frozen=True)
@@ -138,9 +173,12 @@ class WindowDataset:
         label_dir: Path,
         spec: DatasetConfig | None = None,
         allow_test: bool = False,
+        labelled: bool = True,
     ) -> None:
         if split is Split.WARMUP:
             raise DatasetError("the warm-up split provides statistics only, never samples")
+        if split is Split.TRAIN and not labelled:
+            raise DatasetError("training needs labels: labelled=False is for evaluation only")
         for section in ("features", "splits", "labels"):
             if getattr(cfg, section) is None:
                 raise DatasetError(f"the {section} section is not set")
@@ -150,7 +188,12 @@ class WindowDataset:
             raise DatasetError("the dataset section is not set")
         self.split = split
         self.spec = spec
+        self.labelled = labelled
         self.window = spec.window
+        self.row_step = spec.row_step
+        self.history = spec.history
+        # a window's rows relative to its decision point
+        self._offsets = spec.row_step * np.arange(1 - spec.window, 1)
         self.stride = spec.train_stride
         self.chunk_days = spec.train_chunk_days
         self.seed = cfg.run.seed
@@ -257,7 +300,7 @@ class WindowDataset:
         return out
 
     def _index(self) -> tuple[list[np.ndarray], np.ndarray]:
-        w = self.window
+        w = self.history
         rows, first_pos = [], []
         for k in range(len(self.days)):
             arrays = self._day(k)
@@ -271,7 +314,9 @@ class WindowDataset:
                 continue
             run = np.concatenate(([0], np.cumsum(block[1:] != block[:-1])))
             j = np.arange(w, n)
-            ok = (block[j] >= 0) & (run[j - w + 1] == run[j]) & (y[j] != -1)
+            ok = (block[j] >= 0) & (run[j - w + 1] == run[j])
+            if self.labelled:
+                ok &= y[j] != -1
             rows.append(j[ok])
         return rows, np.array(first_pos, np.int64)
 
@@ -280,9 +325,37 @@ class WindowDataset:
     def __len__(self) -> int:
         return int(sum(len(r) for r in self._rows))
 
-    def eval_points(self) -> Points:
-        """Every valid decision point, in time order (decision 19)."""
-        return self._concat([np.ones(len(r), bool) for r in self._rows])
+    def eval_points(self, stride: int = 1) -> Points:
+        """Every valid decision point, in time order (decision 19); with a `stride`, those whose
+        grid position since midnight it divides."""
+        if stride < 1:
+            raise ValueError(f"the evaluation stride must be positive, got {stride}")
+        return self._concat(
+            [(self._first_pos[k] + r) % stride == 0 for k, r in enumerate(self._rows)]
+        )
+
+    def consecutive_chunks(self, points: Points) -> list[TrainChunk]:
+        """Points in time order as chunks of at most `train_chunk_days` neighbouring days, the
+        order unchanged."""
+        d, r = np.asarray(points[0], np.int32), np.asarray(points[1], np.int64)
+        if (np.diff(d) < 0).any():
+            raise ValueError("the points must be in day order")
+        members = np.unique(d)
+        if not len(members):
+            return []
+        out = []
+        for days_ in np.array_split(members, -(-len(members) // self.chunk_days)):
+            lo, hi = np.searchsorted(d, [days_[0], days_[-1] + 1])
+            out.append(TrainChunk(days=days_.astype(np.int64), day_idx=d[lo:hi], rows=r[lo:hi]))
+        return out
+
+    def class_counts(self) -> np.ndarray:
+        """How many decision points have each class (DOWN, FLAT, UP)."""
+        out = np.zeros(3, np.int64)
+        for k, r in enumerate(self._rows):
+            y = np.asarray(self._day(k)["y"])[r]
+            out += np.bincount(y[y >= 0], minlength=3)
+        return out
 
     def train_offset(self, epoch: int) -> int:
         """The epoch's offset: a seeded permutation of `0 … stride-1` per cycle (ADR 0005 A2)."""
@@ -371,7 +444,8 @@ class WindowDataset:
         def windows(i: int) -> None:
             k, lo, hi = int(ks[i]), int(start[i]), int(start[i + 1])
             points = lo + self._rows[k]
-            if (out.y[points] == -1).any() or not usable[points].all():
+            lost = self.labelled and (out.y[points] == -1).any()
+            if lost or not usable[points].all():
                 raise DatasetError(f"{self.days[k]}: the cache files changed since the index")
             out.valid[points] = True
             self._check_windows(k, out.level[lo:hi], out.aux[lo:hi])
@@ -416,15 +490,15 @@ class WindowDataset:
                 aux[:, i] = zscore(x, stats[f"aux:{c}"], level=False, floor=spec.sigma_floor[c])[0]
 
     def _check_windows(self, k: int, level: np.ndarray, aux: np.ndarray) -> None:
-        """No valid window of day `k` (the sampler's points `j`, rows `j-W+1 … j`) may hold a
-        non-finite value of the normalised rows."""
+        """No history of a valid point of day `k` (rows `j-h+1 … j`, the window's rows among them)
+        may hold a non-finite value of the normalised rows."""
         bad = ~(np.isfinite(level).all(axis=1) & np.isfinite(aux).all(axis=1))
         if not bad.any():
             return
         seen = np.zeros(len(bad) + 1, np.int64)
         np.cumsum(bad, out=seen[1:])
         j = self._rows[k]
-        if (seen[j + 1] - seen[j + 1 - self.window] > 0).any():
+        if (seen[j + 1] - seen[j + 1 - self.history] > 0).any():
             raise DatasetError(f"{self.days[k]}: a non-finite input value in a valid window")
 
     # --- reading -------------------------------------------------------------------------
@@ -466,7 +540,7 @@ class WindowDataset:
             raise DatasetError(
                 f"{self.days[day_idx[~ok][0]]}: a requested row is not a valid decision point (D3)"
             )
-        window = g[:, None] + np.arange(1 - self.window, 1)
+        window = g[:, None] + self._offsets
         return Batch(
             level=data.level[window],
             aux=data.aux[window],
@@ -484,8 +558,8 @@ class WindowDataset:
     def _read_day(
         self, k: int, rows: np.ndarray, arrays: dict[str, np.ndarray]
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """The reference: each sample's rows `j-W … j` gathered from the memmaps and normalised
-        on their own."""
+        """The reference: each sample's rows, and the row before the first, gathered from the
+        memmaps and normalised on their own."""
         b, w = len(rows), self.window
         valid = self._rows[k]
         at = np.searchsorted(valid, rows)
@@ -495,7 +569,8 @@ class WindowDataset:
             raise DatasetError(
                 f"{self.days[k]}: a requested row is not a valid decision point (D3)"
             )
-        offsets = (rows[:, None] + np.arange(-w, 1)).ravel()  # the window and the row before it
+        # the window and the row before it
+        offsets = (rows[:, None] + np.append(self._offsets[0] - 1, self._offsets)).ravel()
         cache = {c: np.asarray(arrays[c][offsets]) for c in arrays if c not in ("ts", "y")}
         level = np.empty((b * (w + 1), 4 * self.depth), np.float32)
         aux = np.empty((b * (w + 1), len(self.spec.aux)), np.float32)
@@ -507,3 +582,58 @@ class WindowDataset:
         if not (np.isfinite(level).all() and np.isfinite(aux).all()):
             raise DatasetError(f"{self.days[k]}: a non-finite input value in a valid window")
         return level, aux, np.asarray(arrays["y"][rows], np.int64), np.asarray(arrays["ts"][rows])
+
+    # --- states and outcomes (ADR 0006 B4) ------------------------------------------------
+
+    def _changes(self, k: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, int]:
+        """Day `k`'s mid in half-ticks, its change over the next horizon, whether that exists, and
+        the horizon in rows."""
+        arrays = self._day(k)
+        steps = horizon_steps(self._horizon_s, self.grid_ns // 1_000_000)
+        mid2 = mid_half_ticks(np.asarray(arrays["price"][:, :2]))
+        change, exists = forward_change(mid2, np.asarray(arrays["block"]), steps)
+        return mid2, change, exists, steps
+
+    def state(self, day_idx: np.ndarray, rows: np.ndarray) -> PointState:
+        """The raw state of decision points; nothing after a point enters."""
+        day_idx, rows = np.asarray(day_idx, np.int32), np.asarray(rows, np.int64)
+        n = len(rows)
+        out = PointState(
+            ts=np.zeros(n, np.int64),
+            mid2=np.zeros(n, np.int64),
+            past_change=np.zeros(n, np.int64),
+            past_mid2=np.zeros(n, np.int64),
+            has_past=np.zeros(n, bool),
+            obi_l1=np.zeros(n),
+            block=np.zeros(n, np.int32),
+        )
+        for k in np.unique(day_idx).tolist():
+            sel = np.flatnonzero(day_idx == k)
+            j = rows[sel]
+            mid2, change, exists, h = self._changes(k)
+            # the change from j - h to j is the one that started one horizon ago
+            past = np.maximum(j - h, 0)
+            has = (j >= h) & exists[past]
+            out.ts[sel] = self._day(k)["ts"][j]
+            out.mid2[sel] = mid2[j]
+            out.has_past[sel] = has
+            out.past_change[sel] = np.where(has, change[past], 0)
+            out.past_mid2[sel] = np.where(has, mid2[past], 0)
+            size = np.asarray(self._day(k)["size"][j, :2], np.float64)
+            out.obi_l1[sel] = (size[:, 1] - size[:, 0]) / (size[:, 1] + size[:, 0])
+            out.block[sel] = self._day(k)["block"][j]
+        return out
+
+    def outcome(self, day_idx: np.ndarray, rows: np.ndarray) -> Outcome:
+        """The realised change over the horizon after decision points. Evaluation only."""
+        day_idx, rows = np.asarray(day_idx, np.int32), np.asarray(rows, np.int64)
+        n = len(rows)
+        out = Outcome(
+            change=np.zeros(n, np.int64), exists=np.zeros(n, bool), y=np.full(n, -1, np.int64)
+        )
+        for k in np.unique(day_idx).tolist():
+            sel = np.flatnonzero(day_idx == k)
+            _, change, exists, _ = self._changes(k)
+            out.change[sel], out.exists[sel] = change[rows[sel]], exists[rows[sel]]
+            out.y[sel] = self._day(k)["y"][rows[sel]]
+        return out

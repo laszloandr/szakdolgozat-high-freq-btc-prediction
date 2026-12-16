@@ -39,6 +39,9 @@ Bybit spot BTCUSDT, from Bybit's public historical archive: one zip of JSON-line
 day, a 200-level book as a snapshot followed by deltas. Observed format, cadence and day boundaries:
 `bybit-format-notes.md`. The earlier Binance data from lakeapi is gone and not comparable.
 
+**New work moves to the Binance perpetual and second-based data** (decision 37, ADR 0008, 2026-12-16).
+This contract describes what is built, on Bybit spot; the new source and its schema are open.
+
 ## Day file schema
 
 One row per order book message whose clock falls inside the day, in file order, after that message
@@ -256,7 +259,9 @@ from it:
 @dataclass(frozen=True)
 class DataSpec:            # declared by each model (phase 6)
     depth: int
-    window_steps: int          # grid steps; W = 1500 is 5 min on the 200 ms grid (decision 20)
+    window_steps: int          # rows of a window
+    row_step: int              # grid steps between two rows; 1 = every 200 ms (ADR 0006 A2)
+    history_rows: int          # consecutive rows required up to a decision point (ADR 0006 A2)
     price: str                 # raw | ticks | bps          (ADR 0002 B5)
     volume: str                # raw | log1p                (ADR 0002 B6)
     aux: tuple[str, ...]       # subset of the auxiliary columns, in schema order; () = original DeepLOB
@@ -264,6 +269,17 @@ class DataSpec:            # declared by each model (phase 6)
 
 A sample has a level block (`W × 4·depth`) and, if `aux` is not empty, an auxiliary block (`W × K`).
 `Batch` returns them separately so the model routes them differently (phase 6).
+
+`row_step` above 1 takes snapshots, not averages, and refuses auxiliary columns. `history_rows`
+longer than the window's span gives different windows the same decision points. A model's `DataSpec`
+is saved with it and compared with the dataset before it predicts (`hft.models.base`).
+`WindowDataset(labelled=False)` also serves points without a label, for evaluation only (`y` = −1,
+D20). `state(points)` gives the raw past-only quantities the baselines read, `outcome(points)` the
+realised change, for evaluation only.
+
+**Stored predictions** (`hft.eval.predictions`): Parquet, one row per decision point in time order:
+`ts`, `day`, `block`, `y`, `mid2`, `change` (half-ticks), `logit_*` and `p_*` for down, flat and up.
+The forecast carries the times of its batches, and they must equal those of the points (D14).
 
 **DECISION — traded volume.** The order book has resting sizes, not traded volume. "Price-volume per
 second" bars need a trades feed as a second raw source, which `hft ingest` does not fetch. Ask the

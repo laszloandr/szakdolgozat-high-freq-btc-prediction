@@ -3,7 +3,8 @@
 `hft ingest` fills the order book store one UTC day at a time from Bybit's free historical archive
 (spot, BTCUSDT). The format it relies on is recorded in `bybit-format-notes.md`; the stored schema
 and layout in `data-contract.md`. The developer runs the full period; it takes hours. It was run
-on 2026-12-06 (see "Measured").
+on 2026-12-06 (see "Measured"). No further Bybit ingest is planned: new work moves to the Binance
+perpetual (ADR 0008, 2026-12-16), whose source is still open.
 
 The previous source (lakeapi, Binance spot) was paid, its data is no longer available, and it has
 been removed. Nothing produced from it is comparable with the Bybit data: different exchange,

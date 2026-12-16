@@ -15,6 +15,11 @@ The decisions behind the feature pipeline and the experiments are recorded in
 `adr/0002-feature-representation-and-ablation.md`, those behind the labels and the fee in
 `adr/0003-labels-decision-points-and-threshold-evidence.md`.
 
+**2026-12-16 (ADR 0008):** the project moves to the Binance perpetual and second-based data, with a trading
+horizon of at least 5, ideally 10 minutes. This document describes the flow as built and planned on
+Bybit spot. Sections 1–8 and 11 change with the new source, which is still open; the rules against
+look-ahead do not.
+
 ## Glossary
 
 Short definitions; the sections below give the details. Units in brackets.
@@ -104,7 +109,10 @@ Short definitions; the sections below give the details. Units in brackets.
 | threshold | Size of `r` up to which the label is FLAT (strict: \|r\| equal to the threshold is FLAT): 20 bps, the round-trip fee (ADR 0003 A5, A6). |
 | UP / FLAT / DOWN | The three classes. |
 | decision point `t` | A grid point at which the model predicts. |
-| stride | Which decision points become samples: every 5th in training, every one in evaluation (decision 19). |
+| stride | Which decision points become samples: every 5th in training, every one in evaluation (decision 19). The distance between two samples. |
+| row step | The distance between two rows inside one sample's window: 1 = every 200 ms, 15 = every 3 s (ADR 0006). Same in training and inference. |
+| batch size `B` | Samples per weight update. |
+| epoch | One pass over the epoch's training samples (every `stride`-th point, with another offset each time). |
 | warm-up / train / val / test | Date ranges in time order. Train fits; val selects; test is opened once at the end. |
 | embargo | Days left out between splits, so no sample sees the next split. |
 
@@ -117,6 +125,10 @@ Short definitions; the sections below give the details. Units in brackets.
 | R1 | Experiment: train on both regimes or on the 100 ms regime only. |
 | σ floor | (see Normalisation) For each model auxiliary column, half of its smallest train rolling σ; never binds on train. |
 | directional F1 | Mean of the UP and DOWN F1 scores; the selection metric (decision 24). |
+| utility | The value of a decision given what happened: correct +1, missed −0.1, signal on FLAT −1.3, opposite −3.6 (ADR 0006 A7). |
+| coverage | The share of points at which the model gives a direction. |
+| directional cluster | A stretch in which the recent predictions mostly agree on one side, found causally (ADR 0006 A8). |
+| shuffled-days null | The same clusters scored with another day's labels: separates being right from being persistent. |
 | block bootstrap | Resampling whole runs of days to get a confidence interval that respects dependence between days. |
 | seed | The number that fixes random initialisation and shuffling; 5 per configuration. |
 | fee | Bybit spot taker fee, 0.1 % per side, 20 bps a round trip (ADR 0003 A5). |
@@ -500,7 +512,7 @@ which of them become samples:
 
 There are **five separate predictors**. Only DeepLOB is a neural network. The other four are
 deliberately trivial reference predictors (baselines); they are not part of DeepLOB. All five
-implement the same interface (`Forecaster`: fit, predict probabilities, save, load), get exactly the
+answer with the same `Forecast` (`hft.models.base`), get exactly the
 same samples, and are scored with exactly the same metrics.
 
 | Predictor | How it predicts | What "fitting" means | What beating it shows |

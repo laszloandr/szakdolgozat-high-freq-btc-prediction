@@ -22,13 +22,17 @@ The data source has also changed: the old results used Binance data from lakeapi
 available. The rebuilt pipeline uses Bybit's free historical order book archive, so nothing from before
 is comparable.
 
+**Since 2026-12-16 the project is moving on to the Binance perpetual and second-based data**
+([ADR 0008](docs/project/adr/0008-binance-perpetual-and-second-based-data.md)). Nothing of that is built
+yet; what follows describes the pipeline on Bybit spot.
+
 The pipeline is being rebuilt as a tested, reproducible local package (`src/hft/`). Plan and progress:
 [`docs/project/implementation-plan.md`](docs/project/implementation-plan.md). The package so far
 contains the configuration, the stage runner, run records, the order book ingest (`hft ingest`) and
 the causal feature stages on a 200 ms grid (`features`, `feature_report`) and the label stages
 (`label_report`, `labels`: 10-minute horizon, 20 bps threshold) and the windowed dataset that
-reads samples from them (`hft.datasets.windows`, with `hft bench-data` for its throughput); models
-and evaluation follow phase by phase. The original root scripts are not meant to be run.
+reads samples from them (`hft.datasets.windows`, with `hft bench-data` for its throughput), DeepLOB
+with simple baselines, and two pilots on validation data (`hft pilot-window`, `hft pilot-horizon`). The original root scripts are not meant to be run.
 
 ## Setup
 

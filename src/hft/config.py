@@ -23,11 +23,14 @@ from hft.sections.bench_chunks import BenchChunksConfig
 from hft.sections.bench_data import BenchDataConfig, BenchInput
 from hft.sections.bench_threads import BenchThreadsConfig
 from hft.sections.dataset import DatasetConfig
+from hft.sections.evaluation import EvaluationConfig
 from hft.sections.feature_report import FeatureReportConfig
 from hft.sections.features import FeaturesConfig
 from hft.sections.ingest import ChecksConfig, DownloadConfig, IngestConfig, Severity
 from hft.sections.label_evidence import LabelEvidenceConfig
 from hft.sections.labels import LabelsConfig
+from hft.sections.pilot import PilotConfig
+from hft.sections.pilot_horizon import PilotHorizonConfig
 from hft.sections.run import RunConfig
 from hft.sections.splits import DateRange, SplitsConfig
 
@@ -42,11 +45,14 @@ __all__ = [
     "DatasetConfig",
     "DateRange",
     "DownloadConfig",
+    "EvaluationConfig",
     "FeatureReportConfig",
     "FeaturesConfig",
     "IngestConfig",
     "LabelEvidenceConfig",
     "LabelsConfig",
+    "PilotConfig",
+    "PilotHorizonConfig",
     "RunConfig",
     "Section",
     "Severity",
@@ -74,12 +80,17 @@ class Config(Section):
     bench_data: BenchDataConfig | None = None
     bench_chunks: BenchChunksConfig | None = None
     bench_threads: BenchThreadsConfig | None = None
+    evaluation: EvaluationConfig | None = None
+    pilot: PilotConfig | None = None
+    pilot_horizon: PilotHorizonConfig | None = None
 
     @model_validator(mode="after")
     def _cross_sections(self) -> Self:
         f, s = self.features, self.splits
         horizons = list(self.label_evidence.horizons_s) if self.label_evidence else []
         horizons += [self.labels.horizon_s] if self.labels else []
+        ph = self.pilot_horizon
+        horizons += [h.horizon_s for h in ph.horizons] if ph else []
         if horizons:
             if f is None:
                 raise ValueError("label horizons need the features section (grid_ms)")
@@ -100,6 +111,8 @@ class Config(Section):
             if s.warmup[0] < f.start or s.test[1] > f.end:
                 raise ValueError("the splits must lie inside features.start … features.end")
         self._check_dataset()
+        self._check_pilot()
+        self._check_pilot_horizon()
         return self
 
     def _check_dataset(self) -> None:
@@ -115,7 +128,7 @@ class Config(Section):
             if getattr(self, name) is None:
                 raise ValueError(f"the dataset section needs the {name} section")
         grid_ms = self.features.grid_ms
-        span_ms = (d.window + d.train_stride) * grid_ms + round(self.labels.horizon_s * 1000)
+        span_ms = (d.history + d.train_stride) * grid_ms + round(self.labels.horizon_s * 1000)
         embargo_ms = self.splits.embargo_days * 86_400_000
         if embargo_ms < span_ms:
             raise ValueError(
@@ -138,6 +151,56 @@ class Config(Section):
                 raise ValueError(
                     f"bench_threads reads {t.chunks} chunks of an epoch; {train_days} train days "
                     f"in chunks of at most {d.train_chunk_days} days give {per_epoch}"
+                )
+
+    def _check_pilot(self) -> None:
+        """The pilot's windows fit its common history, its samples the embargo, and the cluster
+        scales the spacing of its val points."""
+        p = self.pilot
+        if p is None:
+            return
+        if self.dataset is None or self.evaluation is None:
+            raise ValueError("the pilot needs the dataset and evaluation sections")
+        for name, v in p.variants.items():
+            span = (v.window - 1) * v.row_step + 1
+            if span > p.history_rows:
+                raise ValueError(
+                    f"pilot variant {name} spans {span} rows, more than history_rows "
+                    f"({p.history_rows})"
+                )
+        grid_ms = self.features.grid_ms
+        need_ms = (p.history_rows + p.train_stride) * grid_ms + round(self.labels.horizon_s * 1000)
+        if self.splits.embargo_days * 86_400_000 < need_ms:
+            raise ValueError("the embargo is shorter than the pilot's history, stride and horizon")
+        spacing_ms = p.final_val_stride * grid_ms
+        for s in self.evaluation.clusters.scales_s:
+            if s * 1000 % spacing_ms:
+                raise ValueError(
+                    f"the cluster scale {s} s is no multiple of the spacing of the pilot's last "
+                    f"val points ({spacing_ms / 1000:g} s)"
+                )
+
+    def _check_pilot_horizon(self) -> None:
+        """The longest horizon fits the embargo, the trailing times the grid and the history."""
+        ph, p = self.pilot_horizon, self.pilot
+        if ph is None:
+            return
+        if p is None:
+            raise ValueError("pilot_horizon needs the pilot section: it trains with its settings")
+        grid_ms = self.features.grid_ms
+        longest = round(max(h.horizon_s for h in ph.horizons) * 1000)
+        if self.splits.embargo_days * 86_400_000 < (
+            (p.history_rows + p.train_stride) * grid_ms + longest
+        ):
+            raise ValueError("the embargo is shorter than pilot_horizon's history and horizon")
+        v = p.variants[ph.variant]
+        span_ms = ((v.window - 1) * v.row_step + 1) * grid_ms
+        for s in (ph.flow_s, *ph.logistic_s):
+            ms = s * 1000
+            if abs(ms - round(ms)) > 1e-6 or round(ms) % grid_ms or round(ms) > span_ms:
+                raise ValueError(
+                    f"pilot_horizon averages over {s} s: not a multiple of grid_ms ({grid_ms} ms) "
+                    f"within variant {ph.variant}'s window ({span_ms / 1000:g} s)"
                 )
 
 
