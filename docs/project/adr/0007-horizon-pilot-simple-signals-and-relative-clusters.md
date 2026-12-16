@@ -1,7 +1,9 @@
 # ADR 0007: The horizon pilot, the simple signals and clusters on a relative scale
 
 - **Status:** accepted, 2026-12-15 (approved by the developer the same day; the simple signals of A3
-  at the developer's request). Implemented on branch `refactor/phase-6-models`; not run yet.
+  at the developer's request). Implemented on branch `refactor/phase-6-models`; run 2026-12-15
+  (section E). On 2026-12-16 the project moved to another market (ADR 0008): the follow-ups in
+  section F were designed and not run.
 - **Deciders:** the developer (approval, the baselines), Claude (evidence, design, wording).
 - **Related:** ADR 0006 (E: the window pilot's result), ADR 0003 (A1, A5, A6), ADR 0002 (A14, A19, C4);
   `implementation-plan.md` §6 (decisions 18, 20, 33–36); `evaluation-protocol.md`.
@@ -129,6 +131,94 @@ seed's samples; every signal is positive for UP; the window pilot behaves as bef
 | S4 the drift covered other days than the strongest points; wording of the weighted return | Fixed |
 
 The reviewer did not re-check the fixes.
+
+## E. Result (2026-12-15)
+
+Run `20261215T211821Z-08b7c2`, commit `3a14df1`, clean tree, seeds 0–2, 1 h 41 min, analysis
+`ea6a16287a0c`. Val only: 60 days, 506,628–514,176 labelled points by horizon. Direction AUC within a
+day (of 100 pairs of a rise and a fall, in how many the rise got the more bullish score; 50 is a coin):
+
+| | 10 s | 30 s | 1 min | 2 min | 5 min | 10 min |
+|---|---|---|---|---|---|---|
+| DeepLOB | 0.701 | 0.613 | 0.574 | 0.547 | 0.505 | 0.513 |
+| logistic regression | 0.697 | 0.614 | 0.575 | 0.550 | 0.528 | 0.523 |
+| `obi_l1` | 0.696 | 0.613 | 0.575 | 0.549 | 0.528 | 0.521 |
+| DeepLOB beats every one of the five | not shown | not shown | not shown | not shown | not shown | not shown |
+
+1. **The fixed question (A4): not shown at any horizon.** At 2, 5 and 10 minutes the logistic
+   regression is better than DeepLOB; at 5 and 10 minutes `obi_l1` alone is too.
+2. **DeepLOB tells better whether the price moves:** its move AUC is higher than the regression's at
+   every horizon (0.779 against 0.715 at 10 s, 0.675 against 0.630 at 10 minutes). Its log-loss is
+   shown better at 10 s, 30 s and 1 min; from 2 min on the difference is inconclusive.
+3. **The direction fades with the horizon for every scorer.** At 5–10 minutes a little is left
+   (`obi_l1` 0.528, 95 % over days 0.521–0.535, at 5 minutes; 0.521, 0.515–0.527, at 10).
+4. **Nothing comes near the 20 bps fee.** In the report the strongest 1 % earn at most 1.25 bps before
+   costs (`obi_l1`, 10 minutes). At 5 and 10 minutes they are on the right side in about 54 % of the
+   moves.
+5. **Clusters add nothing shown for DeepLOB.**
+
+**A flaw of the report (D21).** "The strongest 1 %" and the clusters rank DeepLOB and the regression by
+`log P(UP) / P(DOWN)`, which ignores P(FLAT): a quiet moment with 2 % against 1 % outranks a lively one
+with 45 % against 25 %. Point 4 and 5 therefore understate these two scorers. The direction AUC is
+about the moves only and stands. Ranked by `P(UP) − P(DOWN)`, the most confident 1 % of DeepLOB earn
+0.6–0.7 bps from 10 s to 5 minutes and 2.45 at 10 minutes, where the next 4 % pull the top 5 % down to
+0.66. The conclusion about the fee does not change. The code is not fixed yet.
+
+**Scored by the utility of decision 34** (ad-hoc and post hoc, from the stored predictions, ranked by
+`P(UP) − P(DOWN)`; the strongest 5 % of the points at 10 s; right / flat / opposite in %):
+
+| | Right | Flat | Opposite | Utility per signal | DeepLOB minus it (95 %, days) |
+|---|---|---|---|---|---|
+| DeepLOB | 53 | 34 | 13 | −0.37 | |
+| `obi_l1` | 56 | 24 | 20 | −0.47 | +0.10 (0.05 … 0.17), DeepLOB better |
+| logistic regression | 57 | 16 | 27 | −0.63 | +0.26 (0.18 … 0.33), DeepLOB better |
+
+- At 10 s DeepLOB is better than all five at 1 % and 5 %, because it says the opposite less often; at
+  20 % the difference to `obi_l1` is inconclusive. From 30 s on it is not shown better than
+  `obi_l1`; from 2 minutes on it is worse at 20 %, at 5 minutes also at 5 %.
+- The utility is negative for everyone: staying silent scores 0. Left to decide for itself under the
+  agreed weights, no model speaks on more than 0.1 % of the points.
+
+**What limits the comparison** (besides C): the six auxiliary features went into the logistic
+regression and, one by one, into the simple signals, not into DeepLOB. Val log-loss jumped between
+epochs, so one more epoch can move a result either way; that longer training would help is possible,
+not indicated.
+
+**What the fee demands** (train days, ad-hoc, a point every 10 s; right side needed = (1 + fee / mean
+`|r|`) / 2, with the same size of move when right and when wrong):
+
+| | Mean `\|r\|` | Busiest 1 % by the past 30 min | Right side needed there: 20 bps | 10 bps |
+|---|---|---|---|---|
+| 5 min | 8.4 bps | 30.7 bps | 83 % | 66 % |
+| 10 min | 11.9 bps | 43.2 bps | 73 % | 62 % |
+
+## F. Designed, not run (2026-12-16)
+
+Two follow-ups were designed on paper. The developer approved neither; the change of market (ADR 0008)
+ended both. Kept because their parts can be used again.
+
+1. **A 10-second experiment:** E0 against E0 plus the six auxiliary features, on new seeds. The developer
+   replaced it: the trading horizon is at least 5, ideally 10 minutes, and 10 s is a reference only.
+2. **A 5/10-minute pilot** (developer's brief): lookback 20 s or 5 minutes × without or with the six
+   features × horizon 5 or 10 minutes, at 200 ms. Claude proposed one network with both horizons as
+   outputs (12 trainings, about 19 h, instead of 24 and about 38 h), seeds 3–5, 12 epochs of 648
+   thousand samples, and simple models on train days first.
+
+**The developer's requirement for the metric:** it rewards most a signal in the right direction, less a
+right FLAT, and punishes the opposite direction most; the direction AUC alone is hard to read. The
+matrix of decision 34 gives a right FLAT 0. **Proposed, not decided:**
+
+- primary: utility per signal against silence, averaged over the 0.5, 1, 2, 5 and 10 % most confident
+  points, ranked by `P(UP) − P(DOWN)`, with the same number of signals per model each day. Taking the
+  top share over the whole period doubles the interval against `obi_l1` at 10 s (half-width 0.087
+  against 0.038), because half of the top 1 % fall on 11 days;
+- for three questions kept apart: is the direction predictable, are the signals good, do they pay;
+- weights are fixed before results are read. With the lenient weights of the config DeepLOB looks
+  better at 10 s; choosing them afterwards would choose the result.
+
+**Precision to expect** on 60 val days at 5–10 minutes: half-widths of 0.006–0.008 (direction AUC) and
+0.054–0.078 (utility) over days for DeepLOB against a baseline, plus a seed spread of 0.003–0.004 in
+AUC. At these horizons the AUC is about twice as sensitive as the utility.
 
 ## Rejected
 

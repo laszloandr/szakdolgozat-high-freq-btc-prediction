@@ -7,7 +7,7 @@ the code does not match the description, stop and tell the user.
 D1–D13 were checked against the code in `discovery-report.md`. Where that report contradicted an
 entry, the entry has been corrected (D4, D6, D8, D9, D13). D14–D18 are defects that the report found
 and this list had missed. D19 was found in the 2026-12-08 check against the paper (ADR 0002 A15). D20 was found by the
-phase-5 validity review (2026-12-13, ADR 0005 C).
+phase-5 validity review (2026-12-13, ADR 0005 C). D21 was found on 2026-12-16 while the horizon pilot was read (ADR 0007 E).
 The Phase column refers to `implementation-plan.md` §4.
 
 ## Status
@@ -34,6 +34,7 @@ The Phase column refers to `implementation-plan.md` §4.
 | D18 | Feature column layout is implicit | low | 3, 6 | in progress (phase 3: layout fixed in `represent.level_block`, columns written to `meta.json`; phase 6: the level stack's shape fixes 4 columns per level) |
 | D19 | DeepLOB differs from the paper: no temporal convolutions | high | 6 | in progress (fixed 2026-12-15 in `hft.models.deeplob`: layer list, parameter count and receptive field in `tests/test_deeplob.py`; closed with the phase) |
 | D20 | The backtest's signal set would depend on label existence (look-ahead by selection) | high | 8 | in progress (phase 6: `WindowDataset(labelled=False)`, used by the pilot's predictions and clusters; phase 8: the backtest; found by the phase-5 validity review, 2026-12-13) |
+| D21 | The horizon report's ranking ignores P(FLAT) | medium | 6 | open (to be fixed before the relative clusters or the strongest share are used again, ADR 0008 D) |
 
 Update the Status column (`open` → `in progress` → `done (<commit>)`) at the end of each phase.
 
@@ -385,3 +386,18 @@ reports state the labelled population (every labelled decision point).
 **Acceptance test (phase 8).** A point whose horizon contains a segment change, but whose window
 does not, still produces a signal in the backtest.
 
+## D21 — The horizon report's ranking ignores P(FLAT)
+
+**Evidence.** New code, not in the original. `hft.eval.horizon_report._lean` scores DeepLOB and the
+logistic regression by `log P(UP) / P(DOWN)`. A point with P(UP) 2 % and P(DOWN) 1 % gets a higher
+score than one with 45 % and 25 %, although it almost certainly stays FLAT. The score feeds "the
+strongest 1 %" and the relative clusters, which therefore pick quiet moments for these two scorers and
+understate what they earn (ADR 0007 E). The direction AUC is not affected in the same way: it is
+computed on the moves only, where P(FLAT) plays no part. The absolute clusters
+(`hft.eval.clusters`) already use `P(UP) − P(DOWN)`.
+
+**Required behaviour.** The strongest share and the relative clusters rank a probabilistic scorer by
+`P(UP) − P(DOWN)`.
+
+**Acceptance test.** Of two points with probabilities (DOWN, FLAT, UP) of (0.01, 0.97, 0.02) and
+(0.25, 0.30, 0.45), the second ranks as the stronger UP signal.

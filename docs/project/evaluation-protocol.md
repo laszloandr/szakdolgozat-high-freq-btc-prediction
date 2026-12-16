@@ -6,6 +6,10 @@ and in the old README were not, and must not be used as targets or sanity checks
 This document defines **rules**. Every value (date ranges, horizon, threshold, fees, latency) lives
 in `configs/` and belongs to the user — see `.claude/rules/config.md`.
 
+**2026-12-16 (ADR 0008):** new work moves to the Binance perpetual and second-based data. The rules below
+(splits, no look-ahead, paired comparison, closed test split) stay; the dates, horizon, threshold, fee,
+utility weights, order book baselines and ablation were set for Bybit spot and are decided again.
+
 ## Splits
 
 - Chronological date ranges for warm-up, train, val and test, read from the split config. Code holds
@@ -163,8 +167,9 @@ median absolute deviation). On that scale:
   same clusters on another day's returns;
 - the agreement-weighted gross return above that null joins consistency and correctness.
 
-The **horizon pilot** (decision 35) uses it at six horizons. Its numbers choose a horizon and are no
-result.
+The **horizon pilot** (decision 35) used it at six horizons (run `20261215T211821Z-08b7c2`, ADR 0007 E).
+Its numbers inform the horizon and are no result. Its ranking of the networks and the regression
+ignores P(FLAT) (D21); rank by `P(UP) − P(DOWN)` before using these parts again.
 
 ## Ablation of input representations (ADR 0002)
 

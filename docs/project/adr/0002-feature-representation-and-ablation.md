@@ -7,6 +7,9 @@
   - Section C: proposals and notes; C2 and C3 approved by the developer on 2026-12-12, C4 is the
     developer's note of 2026-12-12, C1 (R1) still needs approval.
   - Section D: open values.
+  - **2026-12-16 (ADR 0008):** the project moves to the Binance perpetual and second-based data. The
+    200 ms grid (A1) is dropped for new work and the ablation is not run on the Bybit data; what
+    replaces them is open.
 - **Deciders:** the developer (decisions, values and requirements), Claude (evidence, wording and
   proposals).
 - **Related:**

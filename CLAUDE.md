@@ -6,6 +6,12 @@ which is gone and not comparable). It compares a DeepLOB network against simple 
 the signal in a backtest that includes costs. A result is a set of metrics produced under
 `docs/project/evaluation-protocol.md`; nothing else counts.
 
+**Change of direction (2026-12-16, ADR 0008).** New work moves to the **Binance perpetual** (lower fees) and
+**second-based data**, with a trading horizon of at least 5, ideally 10 minutes. The Bybit spot
+experiments stop. Nothing of the new direction is built or planned yet: it starts with `/plan`, and the
+data source comes first, because Binance's free archive has trades but no order book by price level,
+which DeepLOB needs. Everything below describes what exists, on Bybit spot.
+
 This project follows the lightweight data science framework in `.claude/` (see `.claude/README.md`).
 
 **State.** Refactoring in progress (`docs/project/implementation-plan.md`): phases 0–5 done (PRs
@@ -14,14 +20,12 @@ decision-19 sampling, the causal z-score, the embargo and test guards; training 
 preloaded train days (A8), normalises each chunk's rows once (A10) and prepares batches on threads
 (A9), bitwise the same samples for any thread count. At `W` = 1500 a train epoch's data path takes
 13 minutes inline and 4 minutes on 4 threads (run `20261214T232441Z-b26595`); the config holds 4
-threads and queue depth 8 as phase 6's starting values. Phase 6 is in progress on
-`refactor/phase-6-models` (ADR 0006): DeepLOB, the baselines, the window pilot and the asymmetric,
-clustered evaluation are built, and the pilot has run (`20261215T155114Z-d45fdc`, ADR 0006 E): the
-networks tell when the price moves, hardly where, and no variant gave a signal at 10 minutes and
-20 bps. The horizon pilot (`hft pilot-horizon`, ADR 0007: six horizons against four simple signals
-and a logistic regression, 1 h 45 min) is built and the developer's to run. The GPU is the limit,
-not the data path: the ablation as planned would take months; its window, stride and budget are
-still to be decided.
+threads and queue depth 8 as phase 6's starting values. Phase 6 is on
+`refactor/phase-6-models`, not merged (ADR 0006): DeepLOB, the baselines, the window pilot and the asymmetric,
+clustered evaluation are built. Both pilots have run: the window pilot (`20261215T155114Z-d45fdc`,
+ADR 0006 E) and the horizon pilot (`20261215T211821Z-08b7c2`, ADR 0007 E). DeepLOB tells when the price
+moves, hardly where; no horizon from 10 s to 10 minutes shows it better than the simple signals, and
+nothing comes near the 20 bps fee. Phase 6 stopped there, before the ablation.
 The root `*.py` and `*.ipynb` files are the original, defective pipeline. They are moved into
 `src/hft/` phase by phase (`docs/project/file-map.md`). Old metrics are invalid and are never used
 as targets or sanity checks.
@@ -44,7 +48,7 @@ as targets or sanity checks.
 | Ingestion | built (phase 2) | `hft ingest`: Bybit archive, per day download → convert → verify → cleanup; full period ingested 2026-12-06 (583 days, ADR 0001) |
 | Quality validation | built (phases 2–3) | per-day integrity checks (warn/fail) and sequence validity in the ingest; block ids from gaps, `segment` and `valid` (`hft.data.gaps`) |
 | Transformation | features built (phase 3), labels built (phase 4) | `features` stage: 200 ms as-of grid cache, per-message OFI and interval aggregates, per-day statistics for every representation; `feature_report` stage: regime and σ evidence from train days; representations and the z-score are applied when samples are read (phase 5); `label_report` stage: horizon and threshold evidence from train days; `labels` stage: labels from raw mid in integer half-ticks, 10 minutes and 20 bps (ADR 0003 A6); `hft.datasets.windows.WindowDataset`: valid windows, decision-19 sampling, representation and z-score once per row of a loaded chunk (A10), chunked training order and threaded batch preparation (phase 5, ADR 0005) |
-| Algorithm execution | models built, training in progress (phases 6–7) | `hft.models`: DeepLOB, four baselines, `DataSpec`; `hft.train`: the epoch loop and the window pilot (ADR 0006); the full trainer in phase 7 |
+| Algorithm execution | models and pilots built (phase 6); the full trainer is not | `hft.models`: DeepLOB, four baselines, `DataSpec`; `hft.train`: the epoch loop and the window pilot (ADR 0006); the full trainer in phase 7 |
 | Evaluation | partly built (phases 6–8) | `hft.eval`: point metrics, asymmetric utility, selective prediction, directional clusters, paired comparison over days, from stored predictions; `eval --final` in phase 7, cost-aware backtest in phase 8 |
 | Analysis and visualisation | planned (phase 9) | reports built from run artifacts |
 
@@ -148,7 +152,7 @@ These are chosen in `docs/project/`. Dependencies are added in the phase that fi
   0003: labels, decision points and the threshold evidence; 0004: toolchain and process decisions; 0005: the windowed dataset, sample reading and the
   data-path measurement; 0006: the window pilot and the
   asymmetric, clustered evaluation; 0007: the horizon pilot, the simple signals and clusters on a
-  relative scale)
+  relative scale; 0008: the move to the Binance perpetual and second-based data)
 - `docs/project/evaluation-protocol.md`: splits, labels, metrics, baselines, backtest rules
 - `docs/project/file-map.md`: which original file becomes which module
 - `docs/project/modelling-logic.md`: the whole target flow from order book to result, step by step
@@ -207,11 +211,18 @@ Decided so far:
   200 ms and 3 s (33, ADR 0006 A1–A6), which opens decision 20 again; the asymmetric utility, the
   directional clusters and the success gate (34, ADR 0006 A7–A9); after the window pilot, the
   horizon pilot before the ablation, against four simple signals and a logistic regression (35),
-  and clusters on a relative scale (36) (ADR 0007).
+  and clusters on a relative scale (36) (ADR 0007);
+- on 2026-12-16: the Binance perpetual instead of Bybit spot and second-based data instead of the
+  200 ms grid (37); a trading horizon of at least 5, ideally 10 minutes, 10 s as a reference only (38)
+  (ADR 0008).
 
-Still open:
-- after the horizon pilot: the horizon and threshold (ADR 0003 A6), the ablation's window (20), training stride (19), epochs and number of seeds;
-  proposed for `W` = 100: stride 100, at most 10 epochs;
+Still open, for the new direction (ADR 0008 C):
+- the data source and, with it, whether DeepLOB stays the model under test and what the thesis asks;
+- what "second-based" means exactly; contract, period and splits; whether the Bybit store is kept;
+- fee, maker or taker, funding, latency; horizon (5, 10 minutes or both) and threshold.
+
+Open on the Bybit spot data; they wait for that plan:
+- the ablation's window (20), training stride (19), epochs and number of seeds;
 - margin, confidence level and block length of the ablation's retention rule (24): deferred; the
   plan for E0 must ask for them before any ablation run;
 - LSTM dropout, batch size;

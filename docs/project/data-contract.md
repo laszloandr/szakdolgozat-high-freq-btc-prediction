@@ -39,6 +39,9 @@ Bybit spot BTCUSDT, from Bybit's public historical archive: one zip of JSON-line
 day, a 200-level book as a snapshot followed by deltas. Observed format, cadence and day boundaries:
 `bybit-format-notes.md`. The earlier Binance data from lakeapi is gone and not comparable.
 
+**New work moves to the Binance perpetual and second-based data** (decision 37, ADR 0008, 2026-12-16).
+This contract describes what is built, on Bybit spot; the new source and its schema are open.
+
 ## Day file schema
 
 One row per order book message whose clock falls inside the day, in file order, after that message

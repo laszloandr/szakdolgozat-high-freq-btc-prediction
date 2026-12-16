@@ -232,7 +232,8 @@ analysis `46e7032323b1`. Val only: 60 days, 506,628 labelled points. Means over 
    | C | 0.3275, 0.3272, 0.3230 | 0.0887, 0.0884, 0.0887 |
 
    The direction part of C − A is at most 0.0004 in every seed. `obi_l1` alone orders the direction
-   as well as any variant (AUC 0.529 on the same points).
+   as well as any variant (AUC 0.529 on the same points). The higher direction AUC of C in the table
+   (0.527 against 0.514) is not shown either: within a day C − A is +0.006, +0.005 and −0.006 by seed.
 3. **No variant gave a signal.** The highest probability of UP or DOWN was 0.41; the utility breaks
    even near 0.57. Before costs, always taking the likelier side gives +0.13 bps a point (A) and
    +0.27 (C); always buying gave +0.34. The most confident 1 % give 2.1 to 6.2 bps (A) and 3.5 to
@@ -263,6 +264,9 @@ only adds noise. `obi_l10` behaves the same; the order flow of the last 1 and 20
 **What follows:** the horizon is examined before the ablation, and clusters are judged on a relative
 scale, because the absolute vote of A8 was never reached for long (ADR 0007). The ablation's window
 (20) and budget are not decided yet.
+
+**Afterwards:** the horizon pilot ran (ADR 0007 E), and on 2026-12-16 the project moved to another
+market (ADR 0008). The ablation is not run on this data, so its window and budget stay undecided.
 
 ## Consequences
 
