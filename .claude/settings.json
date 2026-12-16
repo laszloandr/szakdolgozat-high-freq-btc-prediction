@@ -134,7 +134,12 @@
       "Bash(gh run view *)",
       "Bash(gh repo view *)",
       "Bash(gh issue list *)",
-      "Bash(gh issue view *)"
+      "Bash(gh issue view *)",
+      "mcp__codebase-memory-mcp__query_graph",
+      "Bash(pmset -g batt)",
+      "mcp__codebase-memory-mcp__get_architecture",
+      "mcp__codebase-memory-mcp__search_graph",
+      "Bash(sysctl kern.memorystatus_vm_pressure_level vm.swapusage)"
     ],
     "deny": [
       "Bash(sudo *)",
